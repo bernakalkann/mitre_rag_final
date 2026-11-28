@@ -7,11 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=tuval-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=canli-1">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=1" defer></script>
-  <script src="/static/app.js?v=tuval-1" defer></script>
-  <script src="/static/account.js?v=1" defer></script>
+  <script src="/static/app.js?v=canli-1" defer></script>
+  <script src="/static/account.js?v=canli-1" defer></script>
+  <script src="/static/live-evidence.js?v=1" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -69,6 +70,26 @@
     </form>
   </dialog>
 
+  <dialog id="live-dialog" class="live-dialog" aria-labelledby="live-title">
+    <header>
+      <h2 id="live-title">Canlı Kanıt</h2>
+      <button id="close-live" type="button" class="text-button">Kapat</button>
+    </header>
+    <p id="live-status" role="status" class="muted">Bağlantı kontrol ediliyor…</p>
+    <div class="live-actions">
+      <a id="live-download" class="secondary" href="/api/live-evidence/download" download hidden>Mac için indir</a>
+      <button id="live-pair" type="button" class="secondary">Eşleştirme kodu al</button>
+      <button id="live-unpair" type="button" class="text-button" disabled>Bağlantıyı kaldır</button>
+    </div>
+    <p id="live-build-help" class="muted" hidden>Mac paketini hazırlamak için proje klasöründe <code>sh scripts/build_mac_companion.sh</code> çalıştır.</p>
+    <p class="muted">Mac uygulamasında bir ayar dosyası seç ve beş dakika içinde eşleştirme kodunu yapıştır.</p>
+    <output id="live-code" class="live-code" aria-label="Eşleştirme kodu"></output>
+    <p id="live-error" role="alert" class="field-error"></p>
+    <h3>Dosya uyarıları</h3>
+    <p id="live-empty" class="muted">Henüz bir değişiklik gözlemlenmedi.</p>
+    <ul id="live-events" class="live-events"></ul>
+  </dialog>
+
   <main id="workbench" class="page workbench" hidden>
     <aside id="workspace-sidebar" class="workspace-sidebar" aria-label="Sohbetler ve örnek olaylar">
       <section class="case-rail" aria-labelledby="cases-title">
@@ -82,6 +103,7 @@
           <button type="button" data-view="map" aria-pressed="true" aria-controls="view-map" title="Analiz Masası"><span class="nav-symbol" aria-hidden="true">▦</span><span class="nav-label">Analiz Masası</span></button>
           <button type="button" data-view="chat" aria-controls="assistant-pane" title="Sohbet Asistanı"><span class="nav-symbol" aria-hidden="true">▤</span><span class="nav-label">Sohbet Asistanı</span></button>
           <button type="button" data-view="case" aria-pressed="false" aria-controls="view-case" title="Kanıtlar" disabled><span class="nav-symbol" aria-hidden="true">▱</span><span class="nav-label">Kanıtlar</span></button>
+          <button id="open-live" type="button" aria-haspopup="dialog" aria-controls="live-dialog" title="Canlı Kanıt"><span class="nav-symbol" aria-hidden="true">◉</span><span class="nav-label">Canlı Kanıt</span></button>
           <button id="nav-attack" type="button" aria-controls="source-groups" title="MITRE ATT&amp;CK" disabled><span class="nav-symbol" aria-hidden="true">⌖</span><span class="nav-label">MITRE ATT&amp;CK</span></button>
         </nav>
         <section class="rail-history" aria-labelledby="history-title">
@@ -113,6 +135,7 @@
     <section class="board-pane" aria-labelledby="result-title">
       <header class="board-heading">
         <h1 id="result-title" tabindex="-1">Analiz Masası</h1>
+        <span class="live-banner" aria-live="polite"><button id="live-notice" type="button" class="secondary live-notice" hidden></button></span>
         <a id="download" class="secondary" download="mitre_rag_analiz.json" hidden>JSON indir</a>
       </header>
       <section id="view-map" class="board-view" aria-label="Kanıt haritası">

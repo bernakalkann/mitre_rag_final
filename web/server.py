@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from mitre_final import rag, service
-from web import accounts
+from web import accounts, live_evidence
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -18,6 +18,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(app):
     app.state.account_store = accounts.make_store()
+    app.state.live_evidence = live_evidence.LiveEvidence()
     await run_in_threadpool(app.state.account_store.initialize)
     app.state.warmed = await run_in_threadpool(service.warm_up)
     yield
@@ -25,6 +26,7 @@ async def lifespan(app):
 
 app = FastAPI(title="MITRE-RAG", lifespan=lifespan)
 app.include_router(accounts.router)
+app.include_router(live_evidence.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

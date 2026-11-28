@@ -1,0 +1,72 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from web import accounts, live_evidence
+from web.account_store import AccountStore
+from web.server import app
+
+
+class LiveEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(accounts, "make_store", return_value=AccountStore(Path(directory) / "accounts.db")))
+        self.enterContext(patch("web.server.service.warm_up", return_value={"attack": False, "nist": False}))
+        async def loopback_app(scope, receive, send):
+            if scope["type"] == "http":
+                scope = {**scope, "client": ("127.0.0.1", 50000)}
+            await app(scope, receive, send)
+
+        self.client = self.enterContext(TestClient(loopback_app, base_url="http://127.0.0.1:8503"))
+        self.path = "/api/live-evidence"
+
+    def log_in(self, email):
+        result = self.client.post("/api/auth/register", json={
+            "email": email, "name": "Demo hesap", "password": "Test-account-only-2026",
+        })
+        self.assertEqual(result.status_code, 201, result.text)
+
+    def test_pair_report_deduplicate_and_revoke(self):
+        self.assertEqual(self.client.get(self.path).status_code, 401)
+        self.log_in("owner@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        paired = self.client.post(self.path + "/pair", json={"code": code})
+        self.assertEqual(paired.status_code, 200)
+        self.assertEqual(self.client.post(self.path + "/pair", json={"code": code}).status_code, 401)
+        headers = {"Authorization": "Bearer " + paired.json()["token"]}
+        change = {"id": str(uuid4()), "filename": "demo-ayarlar.json"}
+
+        self.log_in("other@example.test")
+        for _ in range(2):
+            received = self.client.post(self.path + "/report", json={"change": change}, headers=headers)
+            self.assertEqual(received.status_code, 204, received.text)
+        self.assertEqual(self.client.get(self.path).json()["events"], [])
+        owner = self.client.post("/api/auth/login", json={
+            "email": "owner@example.test", "password": "Test-account-only-2026",
+        })
+        self.assertEqual(owner.status_code, 200)
+        feed = self.client.get(self.path).json()
+        self.assertTrue(feed["online"])
+        self.assertFalse(feed["code_pending"])
+        self.assertEqual(len(feed["events"]), 1)
+        self.assertEqual(feed["events"][0]["filename"], change["filename"])
+        self.assertIn("received_at", feed["events"][0])
+
+        invalid = {"id": str(uuid4()), "filename": "/private/demo-ayarlar.json"}
+        self.assertEqual(self.client.post(self.path + "/report", json={"change": invalid}, headers=headers).status_code, 422)
+        self.assertEqual(self.client.delete(self.path + "/device").status_code, 204)
+        self.assertEqual(self.client.post(self.path + "/report", json={}, headers=headers).status_code, 401)
+        self.assertFalse(self.client.get(self.path).json()["paired"])
+
+    def test_pairing_code_expiration_and_local_access(self):
+        self.log_in("local@example.test")
+        with patch.object(live_evidence, "monotonic", return_value=0):
+            code = self.client.post(self.path + "/code").json()["code"]
+        with patch.object(live_evidence, "monotonic", return_value=live_evidence.PAIR_SECONDS):
+            self.assertEqual(self.client.post(self.path + "/pair", json={"code": code}).status_code, 401)
+        self.assertEqual(self.client.get("http://example.test" + self.path).status_code, 403)
+        self.assertEqual(self.client.post(self.path + "/code", headers={"Origin": "http://example.test"}).status_code, 403)

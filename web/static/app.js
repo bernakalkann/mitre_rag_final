@@ -389,6 +389,19 @@ function loadExample(label) {
   incident.focus();
 }
 
+function analyzeLiveChange(change) {
+  if (running || !currentAccount || !mayLeaveChat()) return false;
+  resetCase(false);
+  caseLabel = "Canlı Kanıt";
+  const observedAt = new Date(change.received_at).toLocaleString("tr-TR");
+  incident.value = `Yerel macOS izleyicisi, izlenmek üzere seçilen "${change.filename}" ayar dosyasının ` +
+    `içeriğinin değiştiğini bildirdi. Bildirim panelde ${observedAt} tarihinde alındı. ` +
+    "Dosyayı değiştiren süreç, kullanıcı, değişikliğin ayrıntıları ve amacı bu kayıtta bilinmiyor.";
+  updateInput();
+  form.requestSubmit();
+  return true;
+}
+
 function nudgeTo(element) {
   const bounds = element.getBoundingClientRect();
   const scrollPanel = element.closest("#assistant-log, #view-case, #evidence-sidebar");
@@ -449,10 +462,10 @@ function renderFollowup(question, answer, focus = true) {
   }
 }
 
-async function submitAnalysis(text) {
+async function submitAnalysis(text, explain = true) {
   const method = byId("mode").value;
   const k = Number(byId("limit").value);
-  const wantsExplanation = byId("with-model").value === "local";
+  const wantsExplanation = explain && byId("with-model").value === "local";
   const data = await fetchJson("/api/analyze", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({text, mode: method, k, attack_method: method}),
@@ -618,7 +631,15 @@ form.addEventListener("submit", async (event) => {
   }, 1000);
   try {
     if (followup) await submitFollowup(text, readyAnswer);
-    else await submitAnalysis(text);
+    else {
+      const liveChange = caseLabel === "Canlı Kanıt";
+      await submitAnalysis(text, !liveChange);
+      if (liveChange) {
+        incident.value = "Bu uyarı neden geldi, neyi kontrol etmeliyim?";
+        incident.focus();
+        nudgeTo(incident);
+      }
+    }
   } catch (error) {
     incident.value = draft;
     renderError(byId("analysis-error"), followup
