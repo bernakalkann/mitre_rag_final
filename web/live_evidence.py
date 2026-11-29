@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from web.accounts import Account, SameOrigin, same_origin
 
-ARCHIVE = Path(__file__).resolve().parents[1] / "deliverables" / "MITRE-RAG-Canli-Kanit-Mac.zip"
+ARCHIVE = Path(__file__).resolve().parent / "static" / "downloads" / "MITRE-RAG-Canli-Kanit-Mac.zip"
 LOOPBACK = {"127.0.0.1", "::1"}
 PAIR_SECONDS = 300
 ONLINE_SECONDS = 12

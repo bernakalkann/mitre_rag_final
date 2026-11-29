@@ -5,9 +5,10 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/MITRE-RAG Canlı Kanıt.app"
-archive="$root/deliverables/MITRE-RAG-Canli-Kanit-Mac.zip"
+download_dir="$root/web/static/downloads"
+archive="$download_dir/MITRE-RAG-Canli-Kanit-Mac.zip"
 
-mkdir -p "$app/Contents/MacOS" "$root/deliverables"
+mkdir -p "$app/Contents/MacOS" "$download_dir"
 cp "$root/desktop/Info.plist" "$app/Contents/Info.plist"
 xcrun swiftc -parse-as-library -O -target "$(uname -m)-apple-macos13" \
   -module-cache-path "$work/module-cache" "$root/desktop/LiveEvidence.swift" \
