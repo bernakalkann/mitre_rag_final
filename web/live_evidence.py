@@ -71,7 +71,8 @@ def state_for(request):
 
 
 @router.get("/download")
-def download(account: Account):
+def download():
+    # The shared installer contains no account or device data.
     if not ARCHIVE.is_file():
         raise HTTPException(404, "Mac paketi henüz hazırlanmadı.")
     return FileResponse(ARCHIVE, media_type="application/zip", filename=ARCHIVE.name)

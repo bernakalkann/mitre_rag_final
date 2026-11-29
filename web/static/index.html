@@ -12,7 +12,7 @@
   <script src="/static/evidence-board.js?v=1" defer></script>
   <script src="/static/app.js?v=canli-1" defer></script>
   <script src="/static/account.js?v=canli-1" defer></script>
-  <script src="/static/live-evidence.js?v=2" defer></script>
+  <script src="/static/live-evidence.js?v=3" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -77,7 +77,7 @@
     </header>
     <p id="live-status" role="status" class="muted">Bağlantı kontrol ediliyor…</p>
     <div class="live-actions">
-      <button id="live-download" class="secondary" type="button" hidden>Mac için indir</button>
+      <a id="live-download" class="secondary" href="/api/live-evidence/download" download hidden>Mac için indir</a>
       <button id="live-pair" type="button" class="secondary">Eşleştirme kodu al</button>
       <button id="live-unpair" type="button" class="text-button" disabled>Bağlantıyı kaldır</button>
     </div>

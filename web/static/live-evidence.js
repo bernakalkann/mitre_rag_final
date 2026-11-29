@@ -74,39 +74,6 @@ byId("open-live").addEventListener("click", () => {
 byId("live-notice").addEventListener("click", () => byId("open-live").click());
 byId("close-live").addEventListener("click", () => liveDialog.close());
 
-byId("live-download").addEventListener("click", async event => {
-  const control = event.currentTarget;
-  const accountId = currentAccount?.id;
-  if (!accountId || control.disabled) return;
-  control.disabled = true;
-  byId("live-error").textContent = "";
-  try {
-    const response = await fetch("/api/live-evidence/download", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: {"X-Workbench-Account": accountId},
-    });
-    if (!response.ok) {
-      const failure = await response.json().catch(() => null);
-      throw new Error(failure?.detail || "Mac paketi indirilemedi.");
-    }
-    const zip = await response.blob();
-    if (currentAccount?.id !== accountId) return;
-    const url = URL.createObjectURL(zip);
-    const link = element("a");
-    link.href = url;
-    link.download = "MITRE-RAG-Canli-Kanit-Mac.zip";
-    liveDialog.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30_000);
-  } catch (error) {
-    if (currentAccount?.id === accountId) byId("live-error").textContent = error.message;
-  } finally {
-    control.disabled = false;
-  }
-});
-
 for (const [id, route, method] of [
   ["live-pair", "code", "POST"], ["live-unpair", "device", "DELETE"],
 ]) {

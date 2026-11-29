@@ -70,3 +70,17 @@ class LiveEvidenceTests(unittest.TestCase):
             self.assertEqual(self.client.post(self.path + "/pair", json={"code": code}).status_code, 401)
         self.assertEqual(self.client.get("http://example.test" + self.path).status_code, 403)
         self.assertEqual(self.client.post(self.path + "/code", headers={"Origin": "http://example.test"}).status_code, 403)
+
+    def test_installer_download_only_requires_loopback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "MITRE-RAG-Canli-Kanit-Mac.zip"
+            archive.write_bytes(b"zip fixture")
+            with patch.object(live_evidence, "ARCHIVE", archive):
+                response = self.client.get(self.path + "/download")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["content-type"], "application/zip")
+                self.assertIn(archive.name, response.headers["content-disposition"])
+                self.assertEqual(response.content, archive.read_bytes())
+                self.assertEqual(self.client.get("http://example.test" + self.path + "/download").status_code, 403)
+        self.assertEqual(self.client.get(self.path).status_code, 401)
+        self.assertEqual(self.client.post(self.path + "/code").status_code, 401)
