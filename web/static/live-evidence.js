@@ -50,6 +50,24 @@ function liveAlertLevel(change) {
   return change.comparison && !change.comparison.audit_enabled ? "review" : "normal";
 }
 
+function unreadLabel(counts) {
+  return [counts.review && `${counts.review} incelenecek`, counts.normal && `${counts.normal} normal`]
+    .filter(Boolean).join(", ");
+}
+
+function alertBadge(label, level) {
+  const badge = element("span", label, "unread-alerts");
+  badge.dataset.level = level;
+  return badge;
+}
+
+function appendAlertCounts(node, counts) {
+  for (const level of ["review", "normal"]) {
+    const count = counts[level];
+    if (count) node.append(alertBadge(count > 99 ? "99+" : String(count), level));
+  }
+}
+
 function showLatestLiveChange(change) {
   latestChange = change;
   byId("live-notice").hidden = !change;
@@ -91,11 +109,25 @@ function openLiveReview(change) {
 function renderLiveFiles() {
   const files = new Map(watchedFiles.map(file => [file.id, {...file, active: true}]));
   const unread = new Map();
+  const total = {review: 0, normal: 0};
   for (const event of recentLiveEvents) {
     const key = liveFileKey(event);
     if (!files.has(key)) files.set(key, {id: key, filename: event.filename, active: false});
-    if (!readLiveEvents.has(event.id)) unread.set(key, (unread.get(key) ?? 0) + 1);
+    if (readLiveEvents.has(event.id)) continue;
+    const level = liveAlertLevel(event);
+    const counts = unread.get(key) ?? {review: 0, normal: 0};
+    counts[level]++;
+    total[level]++;
+    unread.set(key, counts);
   }
+  const headerCounts = byId("live-alert-counts");
+  headerCounts.replaceChildren();
+  appendAlertCounts(headerCounts, total);
+  const alertLabel = ["Tüm dosya uyarıları", unreadLabel(total)].filter(Boolean).join(" · ");
+  const alertButton = byId("live-alert-button");
+  alertButton.setAttribute("aria-label", alertLabel);
+  alertButton.title = alertLabel;
+  byId("watched-count").textContent = files.size ? `(${watchedFiles.length})` : "";
   if (activeLiveFile && !files.has(activeLiveFile)) activeLiveFile = null;
   const controls = byId("watched-files");
   const focusedKey = controls.contains(document.activeElement) ? document.activeElement.dataset.fileKey : null;
@@ -108,24 +140,25 @@ function renderLiveFiles() {
     return {...file, displayName: nameCounts.get(file.filename) > 1 ? `${file.filename} (${position})` : file.filename};
   })];
   controls.replaceChildren(...fileOptions.map(file => {
-    const count = file.id === null ? [...unread.values()].reduce((sum, n) => sum + n, 0) : unread.get(file.id) ?? 0;
+    const counts = file.id === null ? total : unread.get(file.id) ?? {};
     const control = button(undefined, () => {
       activeLiveFile = file.id;
       renderLiveFiles();
     }, "watched-file");
     control.dataset.fileKey = file.id ?? "";
     control.setAttribute("aria-pressed", String(activeLiveFile === file.id));
-    const icon = element("span", file.id === null ? "▤" : "▱", "watched-file-icon");
-    icon.setAttribute("aria-hidden", "true");
+    const visual = element("span", undefined, "watched-file-visual");
+    visual.setAttribute("aria-hidden", "true");
+    const icon = element("span", undefined, file.id === null ? "watched-file-icon folder-icon" : "watched-file-icon");
+    const badges = element("span", undefined, "alert-counts");
+    appendAlertCounts(badges, counts);
+    visual.append(icon, badges);
     const name = element("span", file.displayName, "watched-file-name");
     name.title = file.displayName;
-    control.append(icon, name);
+    control.append(visual, name);
     if (file.active === false) control.append(element("small", "Geçmiş", "muted"));
-    if (count) {
-      const badge = element("span", count > 99 ? "99+" : String(count), "unread-alerts");
-      badge.setAttribute("aria-label", `${count} okunmamış uyarı`);
-      control.append(badge);
-    }
+    control.setAttribute("aria-label", [file.displayName, file.active === false && "Geçmiş", unreadLabel(counts)]
+      .filter(Boolean).join(" · "));
     return control;
   }));
   if (focusedKey !== null) {
@@ -143,7 +176,7 @@ function renderLiveFiles() {
     entry.dataset.level = level;
     const details = element("div");
     const name = element("strong", change.filename);
-    if (!readLiveEvents.has(change.id)) name.append(element("span", "Yeni", "unread-alerts"));
+    if (!readLiveEvents.has(change.id)) name.append(alertBadge(level === "review" ? "İncele" : "Yeni", level));
     details.append(name, element("p", "Dosya içeriği değişti · " + liveTime.format(new Date(change.received_at)), "muted"));
     const label = change.comparison ? `${liveComparisonDecision(change.comparison)} · ${liveChangeSummary(change.comparison)}` : null;
     if (label) details.append(element("p", label));
@@ -195,6 +228,14 @@ async function pollLiveEvidence() {
 byId("open-live").addEventListener("click", () => {
   pollLiveEvidence();
   liveDialog.showModal();
+});
+byId("live-alert-button").addEventListener("click", () => {
+  activeLiveFile = null;
+  renderLiveFiles();
+  openView("alerts");
+  const heading = byId("live-event-heading");
+  heading.focus({preventScroll: true});
+  heading.scrollIntoView({block: "nearest"});
 });
 byId("live-notice").addEventListener("click", () => {
   if (latestChange) openLiveReview(latestChange);

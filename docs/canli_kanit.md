@@ -9,9 +9,11 @@ MITRE ATT&CK ve NIST CSF 2.0 araması yapabilir.
 
 Panelde **Uyarılar → Dosya ekle** üzerinden Mac uygulamasındaki Finder seçicisi
 açılır. Dosyalar Mac uygulamasındaki **Finder’dan dosya ekle** düğmesinden de
-seçilebilir. Aynı anda en fazla 20 dosya izlenebilir. Panelde her dosyaya tıklayarak
-yalnızca o dosyaya ait uyarılar görülür. Kırmızı sayaç okunmamış uyarıları sayar.
-Bir uyarı incelemeye açıldığında o tarayıcıda okundu olarak işaretlenir.
+seçilebilir. Aynı anda en fazla 20 dosya izlenebilir. İkon görünümünde dosyaya
+tıklayarak o dosyanın uyarıları açılır. Dosya ikonunda ve paneldeki bildirim
+zilinde kırmızı sayaç okunmamış **İncele** uyarılarını, mavi sayaç diğer
+okunmamış dosya uyarılarını gösterir. Bir uyarı incelemeye açıldığında o
+tarayıcıda okundu olarak işaretlenir.
 
 Seçilen dosya bir JSON dosyasıysa ve izlenen iki izinli alanı içeriyorsa panel
 `tema` ve `audit_enabled` farklarını da gösterir. Denetim açıkken **Normal**,

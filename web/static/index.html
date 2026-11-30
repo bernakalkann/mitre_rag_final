@@ -7,12 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=dosyalar-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=dosyalar-2">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=1" defer></script>
   <script src="/static/app.js?v=dosyalar-1" defer></script>
   <script src="/static/account.js?v=panel-1" defer></script>
-  <script src="/static/live-evidence.js?v=dosyalar-1" defer></script>
+  <script src="/static/live-evidence.js?v=dosyalar-2" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -128,6 +128,9 @@
       <header class="board-heading">
         <h1 id="result-title" tabindex="-1">Dosya uyarıları</h1>
         <span id="live-connection" class="live-connection" role="status">Mac bağlantısı kontrol ediliyor…</span>
+        <button id="live-alert-button" class="live-alert-button" type="button" aria-controls="view-alerts" aria-label="Tüm dosya uyarıları" title="Tüm dosya uyarıları">
+          <span aria-hidden="true">🔔</span><span id="live-alert-counts" class="alert-counts" aria-hidden="true"></span>
+        </button>
         <a id="download" class="secondary" download="mitre_rag_analiz.json" hidden>JSON indir</a>
       </header>
       <section id="live-banner" class="live-banner" aria-label="Son dosya uyarısı">
@@ -143,13 +146,15 @@
         <button type="button" data-view="map" aria-controls="view-map" aria-pressed="false" disabled>Kanıt haritası</button>
       </nav>
       <section id="view-alerts" class="alerts-view" aria-label="Dosya uyarıları">
-        <header class="watched-header">
-          <h2>İzlenen dosyalar</h2>
-          <a class="secondary" id="add-live-files" href="mitrerag://add-files">Dosya ekle</a>
-        </header>
-        <p id="watched-empty" class="muted">Dosya ekleyince burada görünür.</p>
-        <div id="watched-files" class="watched-files" role="group" aria-label="Dosyaya göre uyarıları göster"></div>
-        <h2 id="live-event-heading" class="live-event-heading">Tüm uyarılar</h2>
+        <section class="watched-desktop" aria-labelledby="watched-title">
+          <header class="watched-header">
+            <h2 id="watched-title">İzlenen dosyalar <span id="watched-count" class="muted"></span></h2>
+            <a class="secondary" id="add-live-files" href="mitrerag://add-files">Finder’dan dosya ekle</a>
+          </header>
+          <p id="watched-empty" class="muted">Finder’dan bir veya birden fazla dosya seç.</p>
+          <div id="watched-files" class="watched-files" role="group" aria-label="Dosyaya göre uyarıları göster"></div>
+        </section>
+        <h2 id="live-event-heading" class="live-event-heading" tabindex="-1">Tüm uyarılar</h2>
         <p id="live-empty" class="muted">Henüz dosya değişikliği yok.</p>
         <ul id="live-events" class="live-events"></ul>
       </section>
