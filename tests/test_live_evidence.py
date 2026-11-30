@@ -114,6 +114,28 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(feed["watched_files"], files[1:])
         self.assertEqual(len(feed["events"]), 2)
 
+    def test_calculator_launch_without_watched_files(self):
+        self.log_in("calculator@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        pair = self.client.post(self.path + "/pair", json={"code": code}).json()
+        self.assertTrue(pair["app_launches"])
+        headers = {"Authorization": "Bearer " + pair["token"]}
+        launch = {"id": str(uuid4()), "bundle_id": "com.apple.calculator",
+                  "observed_at": "2026-11-30T11:25:00Z"}
+        for _ in range(2):
+            response = self.client.post(self.path + "/report", json={"app_launches": [launch], "watched_files": []},
+                                        headers=headers)
+            self.assertEqual(response.status_code, 204, response.text)
+        feed = self.client.get(self.path).json()
+        event, = feed["events"]
+        self.assertEqual(feed["watched_files"], [])
+        self.assertEqual(event["kind"], "app_launch")
+        self.assertEqual(event["app_name"], "Hesap Makinesi")
+        self.assertEqual(event["observed_at"], "2026-11-30T11:25:00+00:00")
+        invalid = {**launch, "bundle_id": "com.apple.Safari"}
+        self.assertEqual(self.client.post(self.path + "/report", json={"app_launches": [invalid]},
+                                         headers=headers).status_code, 422)
+
     def test_installer_download_only_requires_loopback(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "MITRE-RAG-Canli-Kanit-Mac.zip"

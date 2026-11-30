@@ -30,6 +30,11 @@ _MODEL_LOCK = Lock()
 os.environ.setdefault("HF_HOME", str(ROOT / "data/model_cache"))
 
 
+def generate_audit_answer(control, question, sources, prompt):
+    with _MODEL_LOCK:
+        return rag.LocalOllama().generate_from_sources({"observation": control, "question": question}, sources, prompt)
+
+
 def read_attack_manifest(index_dir=INDEX_DIR):
     try:
         manifest = json.loads((Path(index_dir) / "manifest.json").read_text(encoding="utf-8"))
@@ -104,16 +109,74 @@ def answer_question(incident, question, history, method="semantic", k=DEFAULT_K)
     return _generate_followup(incident, question, history, sources)
 
 
-def answer_live_file(incident, question, history):
-    """Use monitoring guidance without supplying attack candidates for a file change alone."""
+def _live_nist_sources(*ids):
     try:
         catalog = json.loads(nist.CATALOG_PATH.read_bytes())
-        record = next(item for item in catalog["outcomes"] if item["id"] == "PR.PS-04")
-        source = {"source_id": "N1", "nist_id": record["id"], "name": record["category"],
-                  "excerpt": record["description"], "source_url": catalog["source_url"]}
-    except (OSError, TypeError, ValueError, KeyError, StopIteration) as exc:
-        raise rag.RagError("Canlı dosya incelemesi için NIST kaydı yüklenemedi.") from exc
-    return _generate_followup(incident, question, history, [source], live_file=True)
+        records = {record["id"]: record for record in catalog["outcomes"]}
+        return [{"source_id": f"N{index}", "nist_id": key, "name": records[key]["category"],
+                 "excerpt": records[key]["description"], "source_url": catalog["source_url"]}
+                for index, key in enumerate(ids, start=1)]
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        raise rag.RagError("Canlı olay incelemesi için NIST kaydı yüklenemedi.") from exc
+
+
+def review_live_event(event):
+    if event.get("kind") == "app_launch":
+        return {"finding": f"{event['app_name']} açıldı. Kaydedilen davranış uygulama açılışıyla sınırlı.",
+                "checks": [], "sources": [], "additional_data_needed": []}
+
+    changes = (event.get("comparison") or {}).get("changes", [])
+    audit = next((change for change in changes if change["key"] == "audit_enabled"
+                  and change["before"] != change["after"]), None)
+    if audit is None:
+        theme = next((change for change in changes if change["key"] == "tema"), None)
+        if theme:
+            return {"finding": f"Tema {theme['before']} → {theme['after']} olarak değişti. Denetim ayarı değişmedi.",
+                    "checks": [], "sources": [], "additional_data_needed": []}
+        return {"finding": "Dosya içeriği değişti. Değişen alanlar bu kayıtta bulunmuyor.",
+                "checks": ["Önceki ve güncel dosya sürümlerini karşılaştır."], "sources": [],
+                "additional_data_needed": ["Değişen alanlar ve değişikliğe ait uygulama kaydı"]}
+
+    enabled = audit["after"]
+    transition = "kapalı → açık" if enabled else "açık → kapalı"
+    effect = ("Uygulama bu ayarı uyguladıysa denetim kayıtlarının yeniden oluşması beklenir."
+              if enabled else "Uygulama bu ayarı uyguladıysa yeni denetim kayıtları eksik kalabilir.")
+    return {
+        "finding": f"Dosyada denetim kaydı ayarı {transition} olarak değişti. {effect}",
+        "checks": ["Ayar değişikliğinin zamanı ile onaylı değişiklik kaydını karşılaştır.",
+                   "Uygulamanın bu dosyayı okuduğunu ve yeni ayarı uyguladığını doğrula.",
+                   "Test ortamında denetim kaydı üretmesi beklenen zararsız bir işlem yap. İşlemin zamanına ait kaydı günlükte ara."],
+        "additional_data_needed": ["Uygulamanın ayarı yüklediğini gösteren kayıt",
+                                   "Değişiklikten sonraki bir işleme ait uygulama günlüğü",
+                                   "ATT&CK değerlendirmesi için değişikliği yapan süreç ve işlem bağlamı"],
+        "sources": _live_nist_sources("PR.PS-01", "PR.PS-04"),
+    }
+
+
+def answer_live_file(incident, question, history, *, event=None):
+    if event is None:
+        return _generate_followup(incident, question, history, _live_nist_sources("PR.PS-04"), live_file=True)
+
+    review = review_live_event(event)
+    sources = review["sources"]
+    if sources:
+        context = json.dumps({"observation": event, "finding": review["finding"],
+                              "verification_steps": review["checks"],
+                              "missing_evidence": review["additional_data_needed"]}, ensure_ascii=False)
+        try:
+            answer = _generate_followup(context, question, history, sources, live_file=True)
+            if answer["sources"]:
+                return {**answer, "checks": review["checks"]}
+        except rag.RagError:
+            pass
+
+    explanation = {"PR.PS-01": "Ayar değişikliğini onaylı yapılandırma kaydıyla karşılaştır.",
+                   "PR.PS-04": "Denetim kayıtlarının üretilip izlemeye sunulduğunu doğrula."}
+    return {"text": review["finding"], "checks": review["checks"],
+            "sources": [{**source, "evidence_quote": source["excerpt"],
+                         "explanation": explanation[source["nist_id"]]} for source in sources],
+            "additional_data_needed": review["additional_data_needed"],
+            "origin": "Kural ve NIST kaynakları" if sources else "Olay kaydı"}
 
 
 def _generate_followup(incident, question, history, sources, *, live_file=False):

@@ -7,10 +7,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from mitre_final import rag, service
-from web import accounts, live_evidence
+from web import accounts, live_evidence, security_audit
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -20,6 +20,7 @@ async def lifespan(app):
     app.state.account_store = accounts.make_store()
     app.state.live_evidence = live_evidence.LiveEvidence()
     await run_in_threadpool(app.state.account_store.initialize)
+    await run_in_threadpool(security_audit.initialize, app.state.account_store)
     app.state.warmed = await run_in_threadpool(service.warm_up)
     yield
 
@@ -48,6 +49,36 @@ class QuestionRequest(BaseModel):
     history: list[ConversationTurn] = Field(default_factory=list, max_length=3)
     method: Literal["semantic", "bm25", "hybrid"] = "semantic"
     k: int = Field(default=service.DEFAULT_K, strict=True, ge=1, le=10)
+
+
+class AuditDiff(BaseModel):
+    key: Literal["audit_enabled"]
+    before: StrictBool
+    after: StrictBool
+
+
+class ThemeDiff(BaseModel):
+    key: Literal["tema"]
+    before: Literal["açık", "koyu"]
+    after: Literal["açık", "koyu"]
+
+
+class LiveComparison(BaseModel):
+    changes: list[AuditDiff | ThemeDiff] = Field(max_length=2)
+
+
+class LiveFileEvent(live_evidence.FileLabel):
+    kind: Literal["file_change"] = "file_change"
+    comparison: LiveComparison | None = None
+
+
+class LiveAppEvent(live_evidence.AppLaunch):
+    kind: Literal["app_launch"]
+    app_name: Literal["Hesap Makinesi"]
+
+
+class LiveQuestionRequest(QuestionRequest):
+    event: LiveFileEvent | LiveAppEvent | None = None
 
 
 @app.get("/", include_in_schema=False)
@@ -83,12 +114,21 @@ def ask(body: QuestionRequest):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@app.post("/api/review/live")
+def review_live(event: LiveFileEvent | LiveAppEvent):
+    try:
+        return service.review_live_event(event.model_dump(mode="json"))
+    except rag.RagError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @app.post("/api/ask/live-file")
-def ask_live_file(body: QuestionRequest):
+def ask_live_file(body: LiveQuestionRequest):
     if not body.incident.strip() or not body.question.strip():
         raise HTTPException(status_code=422, detail="Olay metni ve takip sorusu gerekli.")
     try:
         return service.answer_live_file(body.incident, body.question.strip(),
-                                        [turn.model_dump() for turn in body.history])
+                                        [turn.model_dump() for turn in body.history],
+                                        event=body.event.model_dump(mode="json") if body.event else None)
     except rag.RagError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

@@ -7,17 +7,29 @@ kaydı dosya adı ve panelin kayıt zamanı ile sınırlıdır. Kullanıcı **Ek
 analiz et** düğmesiyle ayar karşılaştırmasını veya ilgili süreç kaydını ekleyerek
 MITRE ATT&CK ve NIST CSF 2.0 araması yapabilir.
 
-Panelde **Uyarılar → Dosya ekle** üzerinden Mac uygulamasındaki Finder seçicisi
-açılır. Dosyalar Mac uygulamasındaki **Finder’dan dosya ekle** düğmesinden de
+Panelde **Uyarılar → Finder’dan dosya ekle** üzerinden Mac uygulamasındaki Finder
+seçicisi açılır. Safari uygulamayı açmak için onay isterse kabul et. Dosyalar
+Mac uygulamasındaki **Finder’dan dosya ekle** düğmesinden de
 seçilebilir. Aynı anda en fazla 20 dosya izlenebilir. İkon görünümünde dosyaya
 tıklayarak o dosyanın uyarıları açılır. Dosya ikonunda ve paneldeki bildirim
-zilinde kırmızı sayaç okunmamış **İncele** uyarılarını, mavi sayaç diğer
-okunmamış dosya uyarılarını gösterir. Bir uyarı incelemeye açıldığında o
-tarayıcıda okundu olarak işaretlenir.
+zilinde kırmızı sayaç **İncele** uyarılarını, mavi sayaç **Normal** uyarıları
+gösterir. Sayılar listedeki uyarıları kapsar. İncelemeye açılan uyarılar da
+sayıma dahil kalır.
+
+Mac bağlıyken yeni seçilen dosyalar ve değişiklik uyarıları açık panelde otomatik
+görünür. Finder’dan tarayıcıya dönüldüğünde panel durumu hemen kontrol eder.
+
+Mac uygulamasındaki **Hesap Makinesi açılışlarını izle** seçeneği açıkken ve Mac
+panele bağlıyken, AppKit’in açılış bildirimi üzerinden Hesap Makinesi izlenir.
+Bu özellik için dosya seçmek gerekmez. Tamamen kapatılmış Hesap Makinesi yeniden
+açıldığında **Tüm uyarılar** listesinde mavi bir **Normal** uyarısı görünür.
+Uyarı, uygulamanın adını ve açılış zamanını analist sohbetine taşır. Uygulama
+takibi yalnızca `com.apple.calculator` kimliği için çalışır.
 
 Seçilen dosya bir JSON dosyasıysa ve izlenen iki izinli alanı içeriyorsa panel
-`tema` ve `audit_enabled` farklarını da gösterir. Denetim açıkken **Normal**,
-kapalıyken **İncele** görünür. Bu kural yalnızca dosyadaki ayarı değerlendirir.
+`tema` ve `audit_enabled` farklarını da gösterir. Denetim ayarı açıldığında veya
+kapatıldığında **İncele** görünür. Yalnızca tema değiştiğinde **Normal** görünür.
+Bu kural yalnızca dosyadaki değişikliği değerlendirir.
 
 **İncelemeyi aç** uyarıyı sohbet geçmişine kaydeder. Dosya uyarısı ve kural kararı olay kaydı olarak gösterilir. Bu incelemede
 gönderilen her sohbet sorusu, olay kaydı ve ilgili kaynaklarla birlikte Ollama’ya

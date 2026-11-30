@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import CryptoKit
 import SwiftUI
 
@@ -64,29 +65,56 @@ private struct Change: Encodable {
     }
 }
 
+private struct AppLaunch: Encodable {
+    static let calculatorID = "com.apple.calculator"
+    let id = UUID()
+    let bundleID = Self.calculatorID
+    let observedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case bundleID = "bundle_id"
+        case observedAt = "observed_at"
+    }
+}
+
 private struct Report: Encodable {
     let changes: [Change]
     let watchedFiles: [WatchedFile]
+    let appLaunches: [AppLaunch]?
+    let securityScan: SecurityScan?
 
     enum CodingKeys: String, CodingKey {
         case changes
         case watchedFiles = "watched_files"
+        case appLaunches = "app_launches"
+        case securityScan = "security_scan"
     }
 }
 
 private struct PairRequest: Encodable {
     let code: String
+    let auditDeviceID: UUID?
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case auditDeviceID = "audit_device_id"
+    }
 }
 
 private struct PairResponse: Decodable {
     let token: String
     let demoComparison: Bool?
     let multiFile: Bool?
+    let appLaunches: Bool?
+    let securityAudit: Bool?
 
     enum CodingKeys: String, CodingKey {
         case token
         case demoComparison = "demo_comparison"
         case multiFile = "multi_file"
+        case appLaunches = "app_launches"
+        case securityAudit = "security_audit"
     }
 }
 
@@ -99,11 +127,15 @@ private enum PanelError: Error {
 private final class Watcher: ObservableObject {
     @Published var code = ""
     @Published private(set) var targets: [WatchTarget] = []
-    @Published private(set) var status = "Bir ayar dosyası seç ve web panelinden eşleştirme kodu al."
+    @Published private(set) var status = "Web panelinden eşleştirme kodu al."
+    @Published var watchCalculator = false
+    @Published var auditEnabled = false
     @Published private(set) var running = false
     @Published private(set) var pairing = false
 
     private var task: Task<Void, Never>?
+    private var pickingFiles = false
+    private var pendingLaunches: [AppLaunch] = []
     private let baseURL = URL(string: "http://127.0.0.1:8503/api/live-evidence/")!
     private let session: URLSession
 
@@ -115,7 +147,9 @@ private final class Watcher: ObservableObject {
     }
 
     func chooseFiles() {
-        guard !pairing else { return }
+        guard !pairing, !pickingFiles else { return }
+        pickingFiles = true
+        defer { pickingFiles = false }
         NSApp.activate(ignoringOtherApps: true)
         let picker = NSOpenPanel()
         picker.canChooseFiles = true
@@ -149,7 +183,7 @@ private final class Watcher: ObservableObject {
 
     func start() {
         let pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targets.isEmpty, !pairingCode.isEmpty, task == nil else { return }
+        guard auditEnabled || watchCalculator || !targets.isEmpty, !pairingCode.isEmpty, task == nil else { return }
         for index in targets.indices {
             if let baseline = try? FileSnapshot(targets[index].url) {
                 targets[index].snapshot = baseline
@@ -166,7 +200,8 @@ private final class Watcher: ObservableObject {
             }
             let paired: PairResponse
             do {
-                let data = try await post("pair", PairRequest(code: pairingCode))
+                let payload = PairRequest(code: pairingCode, auditDeviceID: auditEnabled ? SecurityAudit.deviceID : nil)
+                let (data, _) = try await post("pair", payload)
                 paired = try JSONDecoder().decode(PairResponse.self, from: data)
                 guard paired.multiFile == true else {
                     status = "Çoklu dosya izlemek için web panelini yeniden başlat ve yeni kod al."
@@ -182,6 +217,11 @@ private final class Watcher: ObservableObject {
 
             code = ""
             pairing = false
+            guard !targets.isEmpty || (watchCalculator && paired.appLaunches == true)
+                || (auditEnabled && paired.securityAudit == true) else {
+                status = "Seçtiğin izleme modu için web panelini yeni sürümle başlat."
+                return
+            }
             running = true
             await monitor(connection: paired)
         }
@@ -192,10 +232,40 @@ private final class Watcher: ObservableObject {
     }
 
     private func monitor(connection: PairResponse) async {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let tracksCalculator = watchCalculator && connection.appLaunches == true
+        let auditsMac = auditEnabled && connection.securityAudit == true
+        var auditJob: Task<Void, Never>?
+        var pendingScan: SecurityScan?
+        var requestedScan: UUID?
+        var nextScan = ContinuousClock.now
+        let observer = tracksCalculator ? workspace.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == AppLaunch.calculatorID else { return }
+            let launch = AppLaunch(observedAt: app.launchDate ?? Date())
+            MainActor.assumeIsolated {
+                guard let self, self.pendingLaunches.count < 200 else { return }
+                self.pendingLaunches.append(launch)
+            }
+        } : nil
+        defer {
+            if let observer { workspace.removeObserver(observer) }
+            pendingLaunches.removeAll()
+            auditJob?.cancel()
+        }
         var pending: [Change] = []
         var lastReported: [WatchedFile] = []
         var nextHeartbeat = ContinuousClock.now
         while !Task.isCancelled {
+            if auditsMac && auditJob == nil && pendingScan == nil && (requestedScan != nil || .now >= nextScan) {
+                let requestID = requestedScan
+                auditJob = Task {
+                    let scan = await Task.detached(priority: .utility) { SecurityAudit.collect(requestID: requestID) }.value
+                    if !Task.isCancelled { pendingScan = scan }
+                }
+            }
             let files = targets.map(\.reportedFile)
             let watchedIDs = Set(files.map(\.id))
             pending.removeAll { !watchedIDs.contains($0.fileID) }
@@ -219,11 +289,22 @@ private final class Watcher: ObservableObject {
                 targets[index].snapshot = snapshot
             }
 
-            if !pending.isEmpty || files != lastReported || ContinuousClock.now >= nextHeartbeat {
+            let launches = pendingLaunches
+            if !pending.isEmpty || !launches.isEmpty || pendingScan != nil || files != lastReported || ContinuousClock.now >= nextHeartbeat {
                 do {
-                    _ = try await post("report", Report(changes: pending, watchedFiles: files),
-                                       token: connection.token)
+                    let report = Report(changes: pending, watchedFiles: files,
+                                        appLaunches: launches.isEmpty ? nil : launches, securityScan: pendingScan)
+                    let (_, response) = try await post("report", report, token: connection.token)
+                    if auditsMac {
+                        requestedScan = response.value(forHTTPHeaderField: "X-MITRE-Audit-Request").flatMap(UUID.init(uuidString:))
+                        if report.securityScan != nil {
+                            pendingScan = nil
+                            auditJob = nil
+                            nextScan = .now.advanced(by: .seconds(15))
+                        }
+                    }
                     pending.removeAll()
+                    pendingLaunches.removeFirst(launches.count)
                     lastReported = files
                     nextHeartbeat = .now.advanced(by: .seconds(3))
                 } catch PanelError.invalidToken {
@@ -237,35 +318,82 @@ private final class Watcher: ObservableObject {
                     continue
                 }
             }
-            status = unreadable == 0 ? "Bağlı · \(files.count) dosya izleniyor."
-                                    : "Bağlı · \(unreadable) dosya şu anda okunamıyor."
+            let fileStatus = unreadable == 0 ? "Bağlı · \(files.count) dosya izleniyor."
+                                            : "Bağlı · \(unreadable) dosya şu anda okunamıyor."
+            let calculatorStatus = tracksCalculator ? " Hesap Makinesi açılışları izleniyor."
+                : watchCalculator ? " Hesap Makinesi takibi için paneli güncelle." : ""
+            let auditStatus = auditsMac ? " Güvenlik denetimi etkin." : auditEnabled ? " Güvenlik denetimi için paneli güncelle." : ""
+            status = fileStatus + calculatorStatus + auditStatus
             try? await Task.sleep(for: .seconds(1))
         }
         status = "İzleme durduruldu. Devam etmek için panelden yeni kod al."
     }
 
-    private func post<T: Encodable>(_ endpoint: String, _ body: T, token: String? = nil) async throws -> Data {
+    private func post<T: Encodable>(_ endpoint: String, _ body: T, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: baseURL.appendingPathComponent(endpoint))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            let dates = ISO8601DateFormatter()
+            dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            var value = encoder.singleValueContainer()
+            try value.encode(dates.string(from: date))
+        }
+        request.httpBody = try encoder.encode(body)
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw PanelError.unavailable }
         if response.statusCode == 401 { throw PanelError.invalidToken }
         guard (200..<300).contains(response.statusCode) else { throw PanelError.unavailable }
-        return data
+        return (data, response)
+    }
+}
+
+@MainActor
+private final class LiveEvidenceDelegate: NSObject, NSApplicationDelegate {
+    let watcher = Watcher()
+    private var pickerRequested = false
+    private var launched = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        launched = true
+        showRequestedPicker()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.forEach(openLink)
+    }
+
+    func openLink(_ url: URL) {
+        guard url == URL(string: "mitrerag://add-files") else { return }
+        pickerRequested = true
+        showRequestedPicker()
+    }
+
+    private func showRequestedPicker() {
+        guard launched, pickerRequested else { return }
+        DispatchQueue.main.async {
+            guard self.pickerRequested else { return }
+            self.pickerRequested = false
+            self.watcher.chooseFiles()
+        }
     }
 }
 
 private struct WatcherView: View {
-    @StateObject private var watcher = Watcher()
+    @ObservedObject var watcher: Watcher
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("MITRE-RAG Canlı Kanıt").font(.title2.bold())
-            Text("Seçtiğin dosya değiştiğinde yerel web paneline uyarı gönderir.")
+            Text("Seçtiğin olayları yerel web paneline gönderir.")
                 .foregroundStyle(.secondary)
+            Toggle("Mac güvenlik ayarlarını salt okunur denetle", isOn: $watcher.auditEnabled)
+                .disabled(watcher.running || watcher.pairing)
+            Toggle("Hesap Makinesi açılışlarını izle", isOn: $watcher.watchCalculator)
+                .disabled(watcher.running || watcher.pairing)
             Button("Finder’dan dosya ekle", action: watcher.chooseFiles)
                 .disabled(watcher.pairing)
             if !watcher.targets.isEmpty {
@@ -297,24 +425,25 @@ private struct WatcherView: View {
                 } else {
                     Button("Bağlan ve izle", action: watcher.start)
                         .buttonStyle(.borderedProminent)
-                        .disabled(watcher.targets.isEmpty || watcher.code.isEmpty || watcher.pairing)
+                        .disabled((watcher.targets.isEmpty && !watcher.watchCalculator && !watcher.auditEnabled)
+                                  || watcher.code.isEmpty || watcher.pairing)
                 }
             }
             Text(watcher.status).foregroundStyle(.secondary)
         }
         .padding(24)
         .frame(width: 485)
-        .onOpenURL { url in
-            if url.scheme == "mitrerag" && url.host == "add-files" { watcher.chooseFiles() }
-        }
     }
 }
 
 @main
 struct LiveEvidenceApp: App {
+    @NSApplicationDelegateAdaptor(LiveEvidenceDelegate.self) private var appDelegate
+
     var body: some Scene {
         Window("MITRE-RAG Canlı Kanıt", id: "live-evidence") {
-            WatcherView()
+            WatcherView(watcher: appDelegate.watcher)
+                .onOpenURL(perform: appDelegate.openLink)
         }
         .windowResizability(.contentSize)
     }

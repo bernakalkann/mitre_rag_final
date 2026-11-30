@@ -9,10 +9,12 @@ let watchedFiles = [];
 let recentLiveEvents = [];
 let activeLiveFile = null;
 let readLiveEvents = new Set();
-let livePollAccount = null;
+let livePoll = null;
 let latestChange = null;
 
 function clearLiveEvidence() {
+  livePoll?.abort();
+  livePoll = null;
   liveAccountId = null;
   liveSignature = "";
   watchedFiles = [];
@@ -23,6 +25,7 @@ function clearLiveEvidence() {
   byId("live-code").textContent = "";
   byId("live-error").textContent = "";
   byId("live-download-status").hidden = true;
+  byId("add-live-files-status").textContent = "";
   showLatestLiveChange(null);
   updateLiveConnection("checking", "Bağlantı kontrol ediliyor…", "Mac durumu kontrol ediliyor…");
   if (liveDialog.open) liveDialog.close();
@@ -47,11 +50,11 @@ function liveChangeSummary(comparison) {
 }
 
 function liveAlertLevel(change) {
-  return change.comparison && !change.comparison.audit_enabled ? "review" : "normal";
+  return change.comparison && liveComparisonDecision(change.comparison) === "İncele" ? "review" : "normal";
 }
 
-function unreadLabel(counts) {
-  return [counts.review && `${counts.review} incelenecek`, counts.normal && `${counts.normal} normal`]
+function alertCountsLabel(counts) {
+  return [counts.review && `${counts.review} inceleme uyarısı`, counts.normal && `${counts.normal} normal uyarı`]
     .filter(Boolean).join(", ");
 }
 
@@ -73,15 +76,19 @@ function showLatestLiveChange(change) {
   byId("live-notice").hidden = !change;
   byId("live-banner").dataset.level = change ? liveAlertLevel(change) : "empty";
   const decision = change?.comparison ? liveComparisonDecision(change.comparison) : "Dosya değişti";
-  const title = change ? `${decision} · ${change.filename}` : "Canlı dosya uyarıları";
+  const launch = change?.kind === "app_launch";
+  const title = launch ? `Normal · ${change.app_name} açıldı`
+    : change ? `${decision} · ${change.filename}` : "Canlı uyarılar";
   const differences = liveChangeSummary(change?.comparison);
-  const detail = change ? [differences, liveTime.format(new Date(change.received_at))].filter(Boolean).join(" · ")
-    : "Henüz dosya değişikliği yok.";
+  const detail = change ? [launch ? "Uygulama açılışı" : differences,
+    liveTime.format(new Date(change.observed_at ?? change.received_at))].filter(Boolean).join(" · ")
+    : "Henüz canlı uyarı yok.";
   updateLiveLabel(byId("live-notice-title"), title);
   updateLiveLabel(byId("live-notice-detail"), detail);
 }
 
 function liveFileKey(change) {
+  if (change.kind === "app_launch") return null;
   return change.file_id ?? `legacy:${change.filename}`;
 }
 
@@ -108,22 +115,22 @@ function openLiveReview(change) {
 
 function renderLiveFiles() {
   const files = new Map(watchedFiles.map(file => [file.id, {...file, active: true}]));
-  const unread = new Map();
+  const countsByFile = new Map();
   const total = {review: 0, normal: 0};
   for (const event of recentLiveEvents) {
     const key = liveFileKey(event);
-    if (!files.has(key)) files.set(key, {id: key, filename: event.filename, active: false});
-    if (readLiveEvents.has(event.id)) continue;
     const level = liveAlertLevel(event);
-    const counts = unread.get(key) ?? {review: 0, normal: 0};
-    counts[level]++;
     total[level]++;
-    unread.set(key, counts);
+    if (key === null) continue;
+    if (!files.has(key)) files.set(key, {id: key, filename: event.filename, active: false});
+    const counts = countsByFile.get(key) ?? {review: 0, normal: 0};
+    counts[level]++;
+    countsByFile.set(key, counts);
   }
   const headerCounts = byId("live-alert-counts");
   headerCounts.replaceChildren();
   appendAlertCounts(headerCounts, total);
-  const alertLabel = ["Tüm dosya uyarıları", unreadLabel(total)].filter(Boolean).join(" · ");
+  const alertLabel = ["Tüm uyarılar", alertCountsLabel(total)].filter(Boolean).join(" · ");
   const alertButton = byId("live-alert-button");
   alertButton.setAttribute("aria-label", alertLabel);
   alertButton.title = alertLabel;
@@ -140,7 +147,7 @@ function renderLiveFiles() {
     return {...file, displayName: nameCounts.get(file.filename) > 1 ? `${file.filename} (${position})` : file.filename};
   })];
   controls.replaceChildren(...fileOptions.map(file => {
-    const counts = file.id === null ? total : unread.get(file.id) ?? {};
+    const counts = file.id === null ? total : countsByFile.get(file.id) ?? {};
     const control = button(undefined, () => {
       activeLiveFile = file.id;
       renderLiveFiles();
@@ -157,7 +164,7 @@ function renderLiveFiles() {
     name.title = file.displayName;
     control.append(visual, name);
     if (file.active === false) control.append(element("small", "Geçmiş", "muted"));
-    control.setAttribute("aria-label", [file.displayName, file.active === false && "Geçmiş", unreadLabel(counts)]
+    control.setAttribute("aria-label", [file.displayName, file.active === false && "Geçmiş", alertCountsLabel(counts)]
       .filter(Boolean).join(" · "));
     return control;
   }));
@@ -175,10 +182,15 @@ function renderLiveFiles() {
     const level = liveAlertLevel(change);
     entry.dataset.level = level;
     const details = element("div");
-    const name = element("strong", change.filename);
-    if (!readLiveEvents.has(change.id)) name.append(alertBadge(level === "review" ? "İncele" : "Yeni", level));
-    details.append(name, element("p", "Dosya içeriği değişti · " + liveTime.format(new Date(change.received_at)), "muted"));
-    const label = change.comparison ? `${liveComparisonDecision(change.comparison)} · ${liveChangeSummary(change.comparison)}` : null;
+    const launch = change.kind === "app_launch";
+    const name = element("strong", launch ? `${change.app_name} açıldı` : change.filename);
+    const badge = alertBadge(level === "review" ? "İncele" : "Normal", level);
+    if (!readLiveEvents.has(change.id)) badge.setAttribute("aria-label", `${badge.textContent}, okunmamış`);
+    name.append(badge);
+    const description = launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
+    const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
+    details.append(name, element("p", `${description} · ${time}`, "muted"));
+    const label = liveChangeSummary(change.comparison);
     if (label) details.append(element("p", label));
     entry.append(details, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
     return entry;
@@ -191,16 +203,18 @@ async function pollLiveEvidence() {
     if (liveAccountId) clearLiveEvidence();
     return;
   }
-  if (livePollAccount === accountId) return;
   if (liveAccountId !== accountId) {
     clearLiveEvidence();
     liveAccountId = accountId;
     readLiveEvents = readLiveHistory(accountId);
   }
-  livePollAccount = accountId;
+  if (livePoll) return;
+  const poll = new AbortController();
+  livePoll = poll;
+  const timeout = setTimeout(() => poll.abort(), 5000);
   try {
-    const feed = await accountRequest("/api/live-evidence");
-    if (currentAccount?.id !== accountId) return;
+    const feed = await accountRequest("/api/live-evidence", {cache: "no-store", signal: poll.signal});
+    if (livePoll !== poll || currentAccount?.id !== accountId) return;
     if (feed.online) updateLiveConnection("online", "Mac bağlı");
     else if (feed.paired) updateLiveConnection("offline", "Mac bağlantısı kesildi", "Mac çevrimdışı");
     else if (feed.code_pending) updateLiveConnection("waiting", "Mac uygulamasında eşleştirmeyi tamamla.", "Mac bekleniyor");
@@ -219,15 +233,22 @@ async function pollLiveEvidence() {
       showLatestLiveChange(recentLiveEvents[0] ?? null);
     }
   } catch (error) {
-    if (currentAccount?.id === accountId) updateLiveConnection("error", error.message, "Mac durumu alınamadı");
+    if (livePoll === poll && currentAccount?.id === accountId) {
+      const detail = poll.signal.aborted ? "Panel yanıt vermedi. Bağlantı tekrar kontrol edilecek." : error.message;
+      updateLiveConnection("error", detail, "Mac durumu alınamadı");
+    }
   } finally {
-    if (livePollAccount === accountId) livePollAccount = null;
+    clearTimeout(timeout);
+    if (livePoll === poll) livePoll = null;
   }
 }
 
 byId("open-live").addEventListener("click", () => {
   pollLiveEvidence();
   liveDialog.showModal();
+});
+byId("add-live-files").addEventListener("click", () => {
+  byId("add-live-files-status").textContent = "Safari sorarsa Mac uygulamasını açmayı onayla. Dosya seçici açılmazsa MITRE-RAG Canlı Kanıt’ı İndirilenler’den açıp tekrar dene.";
 });
 byId("live-alert-button").addEventListener("click", () => {
   activeLiveFile = null;
@@ -269,3 +290,8 @@ for (const [id, route, method] of [
 }
 
 setInterval(pollLiveEvidence, 1200);
+window.addEventListener("focus", pollLiveEvidence);
+window.addEventListener("pageshow", pollLiveEvidence);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) pollLiveEvidence();
+});

@@ -7,12 +7,13 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=dosyalar-2">
+  <link rel="stylesheet" href="/static/workspace.css?v=guvenlik-denetimi-1">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=1" defer></script>
-  <script src="/static/app.js?v=dosyalar-1" defer></script>
+  <script src="/static/app.js?v=guvenlik-denetimi-1" defer></script>
   <script src="/static/account.js?v=panel-1" defer></script>
-  <script src="/static/live-evidence.js?v=dosyalar-2" defer></script>
+  <script src="/static/live-evidence.js?v=uygulama-acilisi-1" defer></script>
+  <script src="/static/security-audit.js?v=1" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -89,7 +90,7 @@
       <button id="live-unpair" type="button" class="text-button" disabled>Bağlantıyı kaldır</button>
     </div>
     <p id="live-build-help" class="muted" hidden>Mac paketini hazırlamak için proje klasöründe <code>sh scripts/build_mac_companion.sh</code> çalıştır.</p>
-    <p class="muted">Finder’dan izlenecek dosyaları seç. Eşleştirme kodunu Mac uygulamasına girip izlemeyi başlat.</p>
+    <p class="muted">Eşleştirme kodunu Mac uygulamasına gir. Hesap Makinesi açılışlarını veya Finder’dan seçeceğin dosyaları izleyebilirsin.</p>
     <output id="live-code" class="live-code" aria-label="Eşleştirme kodu"></output>
     <p id="live-error" role="alert" class="field-error"></p>
     <p id="live-download-status" class="muted" role="status" hidden></p>
@@ -126,36 +127,53 @@
 
     <section class="board-pane" aria-labelledby="result-title">
       <header class="board-heading">
-        <h1 id="result-title" tabindex="-1">Dosya uyarıları</h1>
+        <h1 id="result-title" tabindex="-1">Güvenlik denetimi</h1>
         <span id="live-connection" class="live-connection" role="status">Mac bağlantısı kontrol ediliyor…</span>
-        <button id="live-alert-button" class="live-alert-button" type="button" aria-controls="view-alerts" aria-label="Tüm dosya uyarıları" title="Tüm dosya uyarıları">
+        <button id="live-alert-button" class="live-alert-button" type="button" aria-controls="view-alerts" aria-label="Tüm uyarılar" title="Tüm uyarılar">
           <span aria-hidden="true">🔔</span><span id="live-alert-counts" class="alert-counts" aria-hidden="true"></span>
         </button>
         <a id="download" class="secondary" download="mitre_rag_analiz.json" hidden>JSON indir</a>
       </header>
-      <section id="live-banner" class="live-banner" aria-label="Son dosya uyarısı">
+      <section id="live-banner" class="live-banner" aria-label="Son canlı uyarı">
         <div role="status">
-          <strong id="live-notice-title">Canlı dosya uyarıları</strong>
-          <p id="live-notice-detail">Henüz dosya değişikliği yok.</p>
+          <strong id="live-notice-title">Canlı uyarılar</strong>
+          <p id="live-notice-detail">Henüz canlı uyarı yok.</p>
         </div>
         <button id="live-notice" type="button" class="secondary" hidden>İncelemeyi aç</button>
       </section>
       <nav class="panel-tabs" aria-label="Olay görünümleri">
-        <button type="button" data-view="alerts" aria-controls="view-alerts" aria-pressed="true">Uyarılar</button>
+        <button type="button" data-view="audit" aria-controls="view-audit" aria-pressed="true">Güvenlik denetimi</button>
+        <button type="button" data-view="alerts" aria-controls="view-alerts" aria-pressed="false">Uyarılar</button>
         <button type="button" data-view="case" aria-controls="view-case" aria-pressed="false" disabled>İnceleme</button>
         <button type="button" data-view="map" aria-controls="view-map" aria-pressed="false" disabled>Kanıt haritası</button>
       </nav>
-      <section id="view-alerts" class="alerts-view" aria-label="Dosya uyarıları">
+      <section id="view-audit" class="alerts-view audit-view" aria-labelledby="audit-title">
+        <header class="audit-overview">
+          <div><h2 id="audit-title">macOS güvenlik kontrolleri</h2><p id="audit-connection" class="muted" role="status">Mac bağlantısı kontrol ediliyor…</p></div>
+          <button id="audit-scan" type="button" class="secondary" disabled>Güvenlik taraması başlat</button>
+        </header>
+        <p id="audit-meta" class="muted"></p>
+        <p id="audit-error" class="field-error" role="alert" hidden></p>
+        <p id="audit-summary" class="audit-summary"></p>
+        <div id="audit-controls" class="audit-controls"></div>
+        <section aria-labelledby="audit-changes-title">
+          <h2 id="audit-changes-title">Gözlenen durum değişiklikleri</h2>
+          <p id="audit-changes-empty" class="muted">Henüz durum değişikliği kaydedilmedi.</p>
+          <ol id="audit-changes" class="audit-changes"></ol>
+        </section>
+      </section>
+      <section id="view-alerts" class="alerts-view" aria-label="Canlı uyarılar" hidden>
         <section class="watched-desktop" aria-labelledby="watched-title">
           <header class="watched-header">
             <h2 id="watched-title">İzlenen dosyalar <span id="watched-count" class="muted"></span></h2>
-            <a class="secondary" id="add-live-files" href="mitrerag://add-files">Finder’dan dosya ekle</a>
+            <a class="secondary" id="add-live-files" href="mitrerag://add-files" aria-describedby="add-live-files-status">Finder’dan dosya ekle <span aria-hidden="true">↗</span></a>
           </header>
+          <p id="add-live-files-status" class="muted" role="status"></p>
           <p id="watched-empty" class="muted">Finder’dan bir veya birden fazla dosya seç.</p>
           <div id="watched-files" class="watched-files" role="group" aria-label="Dosyaya göre uyarıları göster"></div>
         </section>
         <h2 id="live-event-heading" class="live-event-heading" tabindex="-1">Tüm uyarılar</h2>
-        <p id="live-empty" class="muted">Henüz dosya değişikliği yok.</p>
+        <p id="live-empty" class="muted">Henüz uyarı yok.</p>
         <ul id="live-events" class="live-events"></ul>
       </section>
       <section id="view-map" class="board-view" hidden aria-label="Kanıt haritası">

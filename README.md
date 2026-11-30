@@ -84,3 +84,33 @@ aranır.
 | 12 | Doğruluğu kontrol edilmiş etiketli test senaryoları |
 | 13 | Recall@K, MRR, yanıt süresi ve hata analizi |
 | 14 | Son kontroller, rapor, demo ve sunum |
+
+### Güvenlik denetimi prototipi
+
+P0 gösterimi Mac ajanından alınan gerçek, salt okunur ölçümleri ve Apple
+dokümanlarına dayalı yerel RAG incelemesini bir araya getirir.
+[Başlatma ve canlı demo](docs/demo_scenarios.md) · [Geliştirme planı](docs/development_plan.md)
+
+## Ek geliştirme planı · Üç haftada canlı güvenlik denetimi
+
+Bu plan, dönem takvimindeki çalışmaları tamamlayan üç geliştirme aşamasını kapsar. Projenin bu bölümünde analist, Mac üzerinde ölçülen bir güvenlik ayarının neden inceleme gerektirdiğini, hangi kaynağın bu yorumu desteklediğini ve sonraki taramada bulgunun çözülüp çözülmediğini aynı olay üzerinden takip eder.
+
+### 1. hafta · P0 · Gerçek cihazdan kaynaklı incelemeye (tamamlandı)
+
+- Kullanıcı Mac ajanını panelle eşleştirir ve güvenlik denetimine izin verir. Ajan güvenlik duvarı, FileVault, Gatekeeper, SIP ve Uzaktan Oturum Açma durumunu salt okunur olarak denetler. Yetki veya ölçüm hatası ayrı gösterilir.
+- Panel cihazın önceki ve güncel ölçümlerini saklar. Kural bir bulgu açtığında kullanıcı ilgili ölçümü görebilir. RAG, seçilen bulgu için Apple belgelerinden ilgili bölümleri getirir ve yerel model bu kanıta dayalı açıklama üretir.
+- **Canlı gösterim:** Açık bulguyu seç, kaynaklı açıklamayı incele, ilgili ayarı Mac üzerinde güvenli duruma getir ve yeniden tara. Aynı bulgunun **Çözüldü** durumuna geçtiği kullanıcı testinde doğrulandı.
+
+### 2. hafta · P1 · Olay geçmişi ve doğal dilde sorgulama (planlandı)
+
+- Mac üzerinde okunabilen güvenlik günlüğü kayıtlarını belirle. Erişilebilen olayları zaman, cihaz ve kaynak bilgileriyle geçmişe ekle.
+- “Bu cihazda bugün hangi güvenlik ayarları değişti?” gibi soruları izin verilen zaman ve cihaz filtreleriyle salt okunur sorgulara dönüştür. Her yanıttan dayanak kaydına ulaşılabilsin.
+- Sınırlı kurallarla ilişkili olayları kanıt haritasında bir araya getir. **Hafta sonu gösterimi:** Aynı cihazdaki iki değişikliği sorgula, zaman sırasını gör ve her sonuçtan kaynak kaydını aç.
+
+### 3. hafta · P2 · RAG katkısının ölçümü ve teslim (planlandı)
+
+- Aynı model, olay kanıtı ve soruları kullanarak iki koşulu karşılaştır. Birinde modele yalnız olay kaydını ver, diğerinde getirilen kaynak bölümlerini de ekle. Her soru için beklenen yanıtı ve kabul edilebilir kaynağı önceden belirle.
+- Sonuçlarda doğru açıklama, kaynağın iddiayı desteklemesi, dayanaksız iddia ve yanıt süresini kaydet. Eksik ölçüm veya model bağlantı hatası gibi durumları ayrıca test et.
+- **Teslim:** Karşılaştırma tablosu, örnek güvenlik raporu, test sonuçları ve tek bilgisayarda tekrarlanabilir jüri demosu.
+
+[Canlı demo adımları](docs/demo_scenarios.md) · [Test sonuçları](docs/test_results.md) · [Aşamaların kapsamı](docs/development_plan.md)
