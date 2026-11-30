@@ -1,5 +1,7 @@
 """Verify independent source failures and shared export shape."""
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 
 from mitre_final import service
@@ -39,6 +41,32 @@ class AnalysisServiceTests(unittest.TestCase):
         self.assertEqual(response["export"], {**ATTACK, "nist_csf": NIST})
         self.attack.assert_called_once()
 
+    def test_search_completes_while_ollama_is_generating(self):
+        generating, finish = Event(), Event()
+        self.attack.return_value = {
+            **ATTACK,
+            "results": [{**ATTACK["results"][0], "name": "PowerShell", "score": 0.8,
+                         "source_url": "https://attack.mitre.org/techniques/T1059/001/",
+                         "evidence_excerpt": "PowerShell commands and scripts."}],
+        }
+
+        def generate(*args):
+            generating.set()
+            finish.wait(5)
+            raise RagError("Test generation ended")
+
+        with patch("mitre_final.rag.LocalOllama.generate", side_effect=generate):
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                model = workers.submit(service.analyze, QUERY, mode="rag")
+                try:
+                    self.assertTrue(generating.wait(2))
+                    result = workers.submit(service.analyze, QUERY).result(timeout=2)
+                    self.assertEqual(result["attack"]["status"], "ok")
+                    self.assertFalse(model.done())
+                finally:
+                    finish.set()
+                self.assertEqual(model.result(timeout=2)["explanation"]["status"], "error")
+
     def test_both_sources_failing_return_no_export(self):
         self.attack.side_effect = OSError("ATT&CK yok")
         self.nist.side_effect = OSError("NIST yok")
@@ -46,3 +74,15 @@ class AnalysisServiceTests(unittest.TestCase):
         self.assertIsNone(response["export"])
         self.assertEqual(response["attack"]["status"], "error")
         self.assertEqual(response["nist"]["status"], "error")
+
+    def test_live_file_questions_use_ollama_without_attack_candidates(self):
+        reply = {"summary": "Dosyadaki ayar değişti.", "matches": [],
+                 "additional_data_needed": ["Ayarın uygulandığına dair denetim kaydı."]}
+        with patch("mitre_final.rag.LocalOllama.answer_question",
+                   return_value=(reply, {"model": "test-model"})) as model:
+            response = service.answer_live_file("audit_enabled: true → false", "Neyi kontrol etmeliyim?", [])
+        self.assertEqual(response["model"], "test-model")
+        self.assertEqual(model.call_args.kwargs, {"live_file": True})
+        records = model.call_args.args[3]
+        self.assertEqual([item["nist_id"] for item in records], ["PR.PS-04"])
+        self.attack.assert_not_called()

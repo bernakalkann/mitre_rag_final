@@ -71,6 +71,49 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(self.client.get("http://example.test" + self.path).status_code, 403)
         self.assertEqual(self.client.post(self.path + "/code", headers={"Origin": "http://example.test"}).status_code, 403)
 
+    def test_demo_transition_reports_only_changed_fields(self):
+        self.log_in("demo@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        device = self.client.post(self.path + "/pair", json={"code": code}).json()
+        self.assertTrue(device["demo_comparison"])
+        headers = {"Authorization": "Bearer " + device["token"]}
+        before = {"tema": "koyu", "audit_enabled": True}
+        after = {"tema": "koyu", "audit_enabled": False}
+        change = {"id": str(uuid4()), "filename": "demo-ayarlar.json",
+                  "demo_settings": {"before": before, "after": after}}
+        response = self.client.post(self.path + "/report", json={"change": change}, headers=headers)
+        self.assertEqual(response.status_code, 204, response.text)
+        event, = self.client.get(self.path).json()["events"]
+        self.assertEqual(event["comparison"], {
+            "origin": "mac_agent", "audit_enabled": False,
+            "changes": [{"key": "audit_enabled", "before": True, "after": False}],
+        })
+        self.assertNotIn("demo_settings", event)
+        change["demo_settings"]["after"] = {**after, "untracked": "excluded"}
+        self.assertEqual(self.client.post(self.path + "/report", json={"change": change},
+                                         headers=headers).status_code, 422)
+
+    def test_multiple_files_keep_distinct_identity_even_with_equal_names(self):
+        self.log_in("multi@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        pair = self.client.post(self.path + "/pair", json={"code": code}).json()
+        self.assertTrue(pair["multi_file"])
+        headers = {"Authorization": "Bearer " + pair["token"]}
+        files = [{"id": str(uuid4()), "filename": "settings.json"} for _ in range(2)]
+        changes = [{"id": str(uuid4()), "file_id": f["id"], "filename": f["filename"]} for f in files]
+        for _ in range(2):
+            response = self.client.post(self.path + "/report", json={"watched_files": files, "changes": changes},
+                                        headers=headers)
+            self.assertEqual(response.status_code, 204, response.text)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["watched_files"], files)
+        self.assertEqual([item["file_id"] for item in feed["events"]], [files[1]["id"], files[0]["id"]])
+        self.assertEqual(self.client.post(self.path + "/report", json={"watched_files": files[1:]},
+                                          headers=headers).status_code, 204)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["watched_files"], files[1:])
+        self.assertEqual(len(feed["events"]), 2)
+
     def test_installer_download_only_requires_loopback(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "MITRE-RAG-Canli-Kanit-Mac.zip"

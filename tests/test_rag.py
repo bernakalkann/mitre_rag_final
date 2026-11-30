@@ -106,7 +106,10 @@ class LocalClientTests(unittest.TestCase):
 
     def test_real_loopback_http_stream_and_provenance(self):
         received = []
-        answer = json.dumps(valid_answer(), ensure_ascii=False)
+        compact_answer = valid_answer()
+        compact_answer["verdict"] = "matched"
+        compact_answer["matches"][0].pop("evidence_quote")
+        answer = json.dumps(compact_answer, ensure_ascii=False)
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -137,10 +140,12 @@ class LocalClientTests(unittest.TestCase):
             self.assertEqual(result, valid_answer())
             self.assertEqual(metadata["model_digest"], "test-only-digest")
             self.assertEqual(metadata["generated_tokens"], 42)
+            self.assertEqual(metadata["quote_origin"], "indexed_source")
             payload = received[0]
             self.assertIs(payload["think"], False)
             self.assertEqual(payload["options"]["num_ctx"], 8192)
             self.assertEqual(payload["format"]["properties"]["matches"]["items"]["properties"]["source_id"]["enum"], ["S1"])
+            self.assertNotIn("evidence_quote", payload["format"]["properties"]["matches"]["items"]["required"])
             self.assertIn("Example incident", payload["messages"][1]["content"])
         finally:
             server.shutdown()
@@ -153,6 +158,14 @@ class LocalClientTests(unittest.TestCase):
             with self.assertRaisesRegex(RagError, "kurulu değil"):
                 client.generate("incident", SOURCES)
         self.assertEqual(request.call_count, 1)
+
+    def test_excluded_candidate_is_not_returned_as_a_match(self):
+        answer = {**valid_answer(), "verdict": "insufficient_context",
+                  "additional_data_needed": ["Alarm zamanı ve giriş sonucu."]}
+        client = LocalOllama()
+        with patch.object(client, "_generate", return_value=(answer, {})):
+            response, _ = client.generate("Olağan dışı giriş", SOURCES)
+        self.assertEqual(validate_answer(response, SOURCES)["matches"], [])
 
     def test_truncated_generation_rejected(self):
         # Exercise the stream parser with a real local HTTP response.

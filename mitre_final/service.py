@@ -25,7 +25,8 @@ EXAMPLES = {
     "Yetersiz bağlam": "Kullanıcı bilgisayarında hesap makinesini açtı.",
 }
 SEARCH_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError)
-_ANALYSIS_LOCK = Lock()
+_SEARCH_LOCK = Lock()
+_MODEL_LOCK = Lock()
 os.environ.setdefault("HF_HOME", str(ROOT / "data/model_cache"))
 
 
@@ -46,7 +47,7 @@ def analyze(text, mode="semantic", k=DEFAULT_K, *, index_dir=INDEX_DIR, attack_m
     started = monotonic()
     manifest = read_attack_manifest(index_dir)
     attack_result, nist_result, explanation, errors = None, None, None, {}
-    with _ANALYSIS_LOCK:
+    with _SEARCH_LOCK:
         try:
             nist_result = nist.search_nist(text, top_k=k,
                                            model_id=manifest.get("model_id") or search.DEFAULT_MODEL,
@@ -54,18 +55,20 @@ def analyze(text, mode="semantic", k=DEFAULT_K, *, index_dir=INDEX_DIR, attack_m
         except SEARCH_ERRORS as exc:
             errors["nist"] = str(exc)
 
-        if mode == "rag":
-            try:
-                options = {"method": attack_method} if attack_method != "semantic" else {}
-                attack_result = rag.run_rag(text, index_dir, k, offline=True, **options)
-                explanation = {"status": "ok", "text": attack_result["summary"],
-                               "sources": attack_result["matches"],
-                               "additional_data_needed": attack_result["additional_data_needed"],
-                               "error": None}
-            except SEARCH_ERRORS as exc:
-                explanation = {"status": "error", "text": None, "sources": [], "error": str(exc)}
+    if mode == "rag":
+        try:
+            with _MODEL_LOCK:
+                attack_result = rag.run_rag(text, index_dir, k, offline=True,
+                                            method=attack_method, search_lock=_SEARCH_LOCK)
+            explanation = {"status": "ok", "text": attack_result["summary"],
+                           "sources": attack_result["matches"],
+                           "additional_data_needed": attack_result["additional_data_needed"],
+                           "error": None}
+        except SEARCH_ERRORS as exc:
+            explanation = {"status": "error", "text": None, "sources": [], "error": str(exc)}
 
-        if attack_result is None:
+    if attack_result is None:
+        with _SEARCH_LOCK:
             try:
                 method = attack_method if mode == "rag" else mode
                 method_options = {"method": method} if method != "semantic" else {}
@@ -98,8 +101,25 @@ def answer_question(incident, question, history, method="semantic", k=DEFAULT_K)
                        for i, item in enumerate(nist_items, start=1))
     if not sources:
         raise rag.RagError("Bu olay için dayanak alınamadı. Olay metnini ve arama kaynaklarını kontrol edin.")
-    with _ANALYSIS_LOCK:
-        raw, generation = rag.LocalOllama().answer_question(incident, question, history, sources)
+    return _generate_followup(incident, question, history, sources)
+
+
+def answer_live_file(incident, question, history):
+    """Use monitoring guidance without supplying attack candidates for a file change alone."""
+    try:
+        catalog = json.loads(nist.CATALOG_PATH.read_bytes())
+        record = next(item for item in catalog["outcomes"] if item["id"] == "PR.PS-04")
+        source = {"source_id": "N1", "nist_id": record["id"], "name": record["category"],
+                  "excerpt": record["description"], "source_url": catalog["source_url"]}
+    except (OSError, TypeError, ValueError, KeyError, StopIteration) as exc:
+        raise rag.RagError("Canlı dosya incelemesi için NIST kaydı yüklenemedi.") from exc
+    return _generate_followup(incident, question, history, [source], live_file=True)
+
+
+def _generate_followup(incident, question, history, sources, *, live_file=False):
+    options = {"live_file": True} if live_file else {}
+    with _MODEL_LOCK:
+        raw, generation = rag.LocalOllama().answer_question(incident, question, history, sources, **options)
     checked = rag.validate_answer(raw, sources)
     return {"text": checked["summary"], "sources": checked["matches"],
             "additional_data_needed": checked["additional_data_needed"],

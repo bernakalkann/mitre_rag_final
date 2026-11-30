@@ -2,8 +2,24 @@ import AppKit
 import CryptoKit
 import SwiftUI
 
-struct FileFingerprint: Equatable {
-    private let digest: SHA256.Digest
+private struct DemoSettings: Codable, Equatable {
+    let tema: String
+    let auditEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case tema
+        case auditEnabled = "audit_enabled"
+    }
+}
+
+private struct DemoTransition: Encodable {
+    let before: DemoSettings
+    let after: DemoSettings
+}
+
+private struct FileSnapshot {
+    let digest: SHA256.Digest
+    let settings: DemoSettings?
     private static let limit = 4 * 1024 * 1024
 
     init(_ url: URL) throws {
@@ -16,16 +32,46 @@ struct FileFingerprint: Equatable {
         let data = try handle.read(upToCount: Self.limit + 1) ?? Data()
         guard data.count <= Self.limit else { throw CocoaError(.fileReadTooLarge) }
         digest = SHA256.hash(data: data)
+        let parsed = url.pathExtension.lowercased() == "json"
+            ? try? JSONDecoder().decode(DemoSettings.self, from: data) : nil
+        settings = parsed.flatMap { ["açık", "koyu"].contains($0.tema) ? $0 : nil }
     }
+}
+
+private struct WatchedFile: Encodable, Equatable {
+    let id: UUID
+    let filename: String
+}
+
+private struct WatchTarget: Identifiable {
+    let id = UUID()
+    let url: URL
+    var snapshot: FileSnapshot
+
+    var reportedFile: WatchedFile { WatchedFile(id: id, filename: url.lastPathComponent) }
 }
 
 private struct Change: Encodable {
     let id = UUID()
     let filename: String
+    let fileID: UUID
+    let demoSettings: DemoTransition?
+
+    enum CodingKeys: String, CodingKey {
+        case id, filename
+        case fileID = "file_id"
+        case demoSettings = "demo_settings"
+    }
 }
 
 private struct Report: Encodable {
-    let change: Change?
+    let changes: [Change]
+    let watchedFiles: [WatchedFile]
+
+    enum CodingKeys: String, CodingKey {
+        case changes
+        case watchedFiles = "watched_files"
+    }
 }
 
 private struct PairRequest: Encodable {
@@ -34,6 +80,14 @@ private struct PairRequest: Encodable {
 
 private struct PairResponse: Decodable {
     let token: String
+    let demoComparison: Bool?
+    let multiFile: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case token
+        case demoComparison = "demo_comparison"
+        case multiFile = "multi_file"
+    }
 }
 
 private enum PanelError: Error {
@@ -44,13 +98,11 @@ private enum PanelError: Error {
 @MainActor
 private final class Watcher: ObservableObject {
     @Published var code = ""
-    @Published private(set) var filename = ""
+    @Published private(set) var targets: [WatchTarget] = []
     @Published private(set) var status = "Bir ayar dosyası seç ve web panelinden eşleştirme kodu al."
     @Published private(set) var running = false
     @Published private(set) var pairing = false
 
-    private var file: URL?
-    private var lastFingerprint: FileFingerprint?
     private var task: Task<Void, Never>?
     private let baseURL = URL(string: "http://127.0.0.1:8503/api/live-evidence/")!
     private let session: URLSession
@@ -62,26 +114,46 @@ private final class Watcher: ObservableObject {
         session = URLSession(configuration: config)
     }
 
-    func chooseFile() {
+    func chooseFiles() {
+        guard !pairing else { return }
+        NSApp.activate(ignoringOtherApps: true)
         let picker = NSOpenPanel()
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
-        picker.allowsMultipleSelection = false
-        picker.prompt = "İzlemek için seç"
-        guard picker.runModal() == .OK, let selected = picker.url else { return }
-        file = selected.resolvingSymlinksInPath()
-        filename = file?.lastPathComponent ?? ""
-        status = "Dosya seçildi. Eşleştirme kodunu yapıştır."
+        picker.allowsMultipleSelection = true
+        picker.prompt = "İzlemeye ekle"
+        guard picker.runModal() == .OK else { return }
+        var skipped = 0
+        for selected in picker.urls {
+            let url = selected.resolvingSymlinksInPath()
+            if targets.contains(where: { $0.url == url }) { continue }
+            let name = url.lastPathComponent
+            guard targets.count < 20, name.unicodeScalars.count <= 255, !name.contains("\\"),
+                  name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let snapshot = try? FileSnapshot(url) else {
+                skipped += 1
+                continue
+            }
+            targets.append(WatchTarget(url: url, snapshot: snapshot))
+        }
+        if skipped > 0 {
+            status = "\(skipped) dosya eklenemedi. En fazla 20 dosya ve dosya başına 4 MB izlenebilir."
+        } else if !running {
+            status = "\(targets.count) dosya seçildi. Web panelinden eşleştirme kodu al."
+        }
+    }
+
+    func removeFile(id: UUID) {
+        targets.removeAll { $0.id == id }
     }
 
     func start() {
         let pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let file, !pairingCode.isEmpty, task == nil else { return }
-        do {
-            lastFingerprint = try FileFingerprint(file)
-        } catch {
-            status = "Dosya okunamadı. En fazla 4 MB boyutunda bir dosya seç."
-            return
+        guard !targets.isEmpty, !pairingCode.isEmpty, task == nil else { return }
+        for index in targets.indices {
+            if let baseline = try? FileSnapshot(targets[index].url) {
+                targets[index].snapshot = baseline
+            }
         }
 
         pairing = true
@@ -92,10 +164,14 @@ private final class Watcher: ObservableObject {
                 pairing = false
                 task = nil
             }
-            let token: String
+            let paired: PairResponse
             do {
                 let data = try await post("pair", PairRequest(code: pairingCode))
-                token = try JSONDecoder().decode(PairResponse.self, from: data).token
+                paired = try JSONDecoder().decode(PairResponse.self, from: data)
+                guard paired.multiFile == true else {
+                    status = "Çoklu dosya izlemek için web panelini yeniden başlat ve yeni kod al."
+                    return
+                }
             } catch PanelError.invalidToken {
                 status = "Kod geçersiz veya süresi doldu. Panelden yeni bir kod al."
                 return
@@ -107,7 +183,7 @@ private final class Watcher: ObservableObject {
             code = ""
             pairing = false
             running = true
-            await monitor(file, token: token)
+            await monitor(connection: paired)
         }
     }
 
@@ -115,27 +191,40 @@ private final class Watcher: ObservableObject {
         task?.cancel()
     }
 
-    private func monitor(_ file: URL, token: String) async {
-        var pending: Change?
+    private func monitor(connection: PairResponse) async {
+        var pending: [Change] = []
+        var lastReported: [WatchedFile] = []
         var nextHeartbeat = ContinuousClock.now
         while !Task.isCancelled {
-            var readable = true
-            do {
-                if pending == nil {
-                    let fingerprint = try FileFingerprint(file)
-                    if fingerprint != lastFingerprint {
-                        pending = Change(filename: filename)
-                        lastFingerprint = fingerprint
-                    }
+            let files = targets.map(\.reportedFile)
+            let watchedIDs = Set(files.map(\.id))
+            pending.removeAll { !watchedIDs.contains($0.fileID) }
+            let awaiting = Set(pending.map(\.fileID))
+            var unreadable = 0
+
+            for index in targets.indices where !awaiting.contains(targets[index].id) {
+                let target = targets[index]
+                guard let snapshot = try? FileSnapshot(target.url) else {
+                    unreadable += 1
+                    continue
                 }
-            } catch {
-                readable = false
+                guard snapshot.digest != target.snapshot.digest else { continue }
+                var transition: DemoTransition?
+                if connection.demoComparison == true,
+                   let before = target.snapshot.settings, let after = snapshot.settings, before != after {
+                    transition = DemoTransition(before: before, after: after)
+                }
+                pending.append(Change(filename: target.url.lastPathComponent, fileID: target.id,
+                                      demoSettings: transition))
+                targets[index].snapshot = snapshot
             }
 
-            if pending != nil || ContinuousClock.now >= nextHeartbeat {
+            if !pending.isEmpty || files != lastReported || ContinuousClock.now >= nextHeartbeat {
                 do {
-                    _ = try await post("report", Report(change: pending), token: token)
-                    pending = nil
+                    _ = try await post("report", Report(changes: pending, watchedFiles: files),
+                                       token: connection.token)
+                    pending.removeAll()
+                    lastReported = files
                     nextHeartbeat = .now.advanced(by: .seconds(3))
                 } catch PanelError.invalidToken {
                     status = "Bağlantı sona erdi. Panelden yeni eşleştirme kodu al."
@@ -148,7 +237,8 @@ private final class Watcher: ObservableObject {
                     continue
                 }
             }
-            status = readable ? "Bağlı. Ayar dosyası izleniyor." : "Dosya şu anda okunamıyor. Tekrar denenecek."
+            status = unreadable == 0 ? "Bağlı · \(files.count) dosya izleniyor."
+                                    : "Bağlı · \(unreadable) dosya şu anda okunamıyor."
             try? await Task.sleep(for: .seconds(1))
         }
         status = "İzleme durduruldu. Devam etmek için panelden yeni kod al."
@@ -176,10 +266,24 @@ private struct WatcherView: View {
             Text("MITRE-RAG Canlı Kanıt").font(.title2.bold())
             Text("Seçtiğin dosya değiştiğinde yerel web paneline uyarı gönderir.")
                 .foregroundStyle(.secondary)
-            HStack {
-                Button("Ayar dosyası seç", action: watcher.chooseFile)
-                    .disabled(watcher.running || watcher.pairing)
-                Text(watcher.filename).lineLimit(1).truncationMode(.middle)
+            Button("Finder’dan dosya ekle", action: watcher.chooseFiles)
+                .disabled(watcher.pairing)
+            if !watcher.targets.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(watcher.targets) { target in
+                            HStack {
+                                Label(target.url.lastPathComponent, systemImage: "doc")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button("Kaldır") { watcher.removeFile(id: target.id) }
+                                    .disabled(watcher.pairing)
+                            }
+                        }
+                    }
+                }
+                .frame(height: min(CGFloat(watcher.targets.count * 29), 145))
             }
             SecureField("Web panelindeki eşleştirme kodu", text: $watcher.code)
                 .disabled(watcher.running || watcher.pairing)
@@ -193,13 +297,16 @@ private struct WatcherView: View {
                 } else {
                     Button("Bağlan ve izle", action: watcher.start)
                         .buttonStyle(.borderedProminent)
-                        .disabled(watcher.filename.isEmpty || watcher.code.isEmpty || watcher.pairing)
+                        .disabled(watcher.targets.isEmpty || watcher.code.isEmpty || watcher.pairing)
                 }
             }
             Text(watcher.status).foregroundStyle(.secondary)
         }
         .padding(24)
-        .frame(width: 425)
+        .frame(width: 485)
+        .onOpenURL { url in
+            if url.scheme == "mitrerag" && url.host == "add-files" { watcher.chooseFiles() }
+        }
     }
 }
 

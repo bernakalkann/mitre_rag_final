@@ -7,12 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=canli-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=dosyalar-1">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=1" defer></script>
-  <script src="/static/app.js?v=canli-1" defer></script>
-  <script src="/static/account.js?v=canli-1" defer></script>
-  <script src="/static/live-evidence.js?v=3" defer></script>
+  <script src="/static/app.js?v=dosyalar-1" defer></script>
+  <script src="/static/account.js?v=panel-1" defer></script>
+  <script src="/static/live-evidence.js?v=dosyalar-1" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -22,10 +22,17 @@
         <img class="brand-mark" src="/static/mitre-rag-radar.png" alt="" width="40" height="40">
         <div class="brand-text">
           <strong>MITRE<span class="brand-accent">-RAG</span></strong>
-          <span>Kanıt Masası</span>
+          <span>Olay İnceleme</span>
         </div>
       </div>
+      <div class="panel-header-actions">
+        <button id="theme-toggle" class="secondary" type="button">Açık mod</button>
+        <button id="open-live" class="secondary" type="button" aria-haspopup="dialog" aria-controls="live-dialog" hidden>Mac bağlantısı</button>
+        <button id="open-profile" class="secondary" type="button" hidden>Profilim</button>
+        <button id="logout" class="secondary" type="button" hidden>Çıkış yap</button>
+      </div>
     </div>
+    <p id="session-error" class="page field-error" role="alert" hidden></p>
   </header>
 
   <main id="auth-page" class="page auth-page">
@@ -55,7 +62,7 @@
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <form id="profile-form">
       <header class="profile-heading">
-        <h2 id="profile-title">Profil</h2>
+        <h2 id="profile-title">Profilim</h2>
         <button id="close-profile" type="button" class="secondary">Kapat</button>
       </header>
       <label>Adın
@@ -65,46 +72,38 @@
       <p id="profile-error" class="field-error" role="alert" hidden></p>
       <div class="account-actions">
         <button id="save-profile" type="submit" class="primary">Kaydet</button>
-        <button id="logout" type="button" class="text-button">Çıkış yap</button>
       </div>
     </form>
   </dialog>
 
   <dialog id="live-dialog" class="live-dialog" aria-labelledby="live-title">
     <header>
-      <h2 id="live-title">Canlı Kanıt</h2>
+      <h2 id="live-title">Mac bağlantısı</h2>
       <button id="close-live" type="button" class="text-button">Kapat</button>
     </header>
     <p id="live-status" role="status" class="muted">Bağlantı kontrol ediliyor…</p>
     <div class="live-actions">
-      <a id="live-download" class="secondary" href="/static/downloads/MITRE-RAG-Canli-Kanit-Mac.zip" download hidden>Mac için indir</a>
+      <button id="live-download" class="secondary" type="button" hidden>Mac için indir</button>
+      <iframe id="live-download-frame" title="Mac paketi indirmesi" hidden></iframe>
       <button id="live-pair" type="button" class="secondary">Eşleştirme kodu al</button>
       <button id="live-unpair" type="button" class="text-button" disabled>Bağlantıyı kaldır</button>
     </div>
     <p id="live-build-help" class="muted" hidden>Mac paketini hazırlamak için proje klasöründe <code>sh scripts/build_mac_companion.sh</code> çalıştır.</p>
-    <p class="muted">Mac uygulamasında bir ayar dosyası seç ve beş dakika içinde eşleştirme kodunu yapıştır.</p>
+    <p class="muted">Finder’dan izlenecek dosyaları seç. Eşleştirme kodunu Mac uygulamasına girip izlemeyi başlat.</p>
     <output id="live-code" class="live-code" aria-label="Eşleştirme kodu"></output>
     <p id="live-error" role="alert" class="field-error"></p>
-    <h3>Dosya uyarıları</h3>
-    <p id="live-empty" class="muted">Henüz bir değişiklik gözlemlenmedi.</p>
-    <ul id="live-events" class="live-events"></ul>
+    <p id="live-download-status" class="muted" role="status" hidden></p>
   </dialog>
 
   <main id="workbench" class="page workbench" hidden>
     <aside id="workspace-sidebar" class="workspace-sidebar" aria-label="Sohbetler ve örnek olaylar">
       <section class="case-rail" aria-labelledby="cases-title">
         <div class="rail-brand">
-          <img src="/static/mitre-rag-radar.png" alt="" width="32" height="32">
-          <strong class="nav-label" id="cases-title">MITRE-RAG</strong>
+          <h2 class="nav-label" id="cases-title">Sohbetler</h2>
           <button id="toggle-navigation" class="quiet-control" type="button" aria-expanded="true" aria-controls="workspace-sidebar" aria-label="Gezinmeyi daralt" title="Gezinmeyi daralt">«</button>
         </div>
-        <nav class="workspace-nav" aria-label="Çalışma alanı">
+        <nav class="workspace-nav" aria-label="Sohbet işlemleri">
           <button id="new-case" type="button" title="Yeni sohbet"><span class="nav-symbol" aria-hidden="true">+</span><span class="nav-label">Yeni sohbet</span></button>
-          <button type="button" data-view="map" aria-pressed="true" aria-controls="view-map" title="Analiz Masası"><span class="nav-symbol" aria-hidden="true">▦</span><span class="nav-label">Analiz Masası</span></button>
-          <button type="button" data-view="chat" aria-controls="assistant-pane" title="Sohbet Asistanı"><span class="nav-symbol" aria-hidden="true">▤</span><span class="nav-label">Sohbet Asistanı</span></button>
-          <button type="button" data-view="case" aria-pressed="false" aria-controls="view-case" title="Kanıtlar" disabled><span class="nav-symbol" aria-hidden="true">▱</span><span class="nav-label">Kanıtlar</span></button>
-          <button id="open-live" type="button" aria-haspopup="dialog" aria-controls="live-dialog" title="Canlı Kanıt"><span class="nav-symbol" aria-hidden="true">◉</span><span class="nav-label">Canlı Kanıt</span></button>
-          <button id="nav-attack" type="button" aria-controls="source-groups" title="MITRE ATT&amp;CK" disabled><span class="nav-symbol" aria-hidden="true">⌖</span><span class="nav-label">MITRE ATT&amp;CK</span></button>
         </nav>
         <section class="rail-history" aria-labelledby="history-title">
           <h3 id="history-title">Sohbet geçmişi</h3>
@@ -114,31 +113,47 @@
           <button id="retry-save" class="text-button" type="button" hidden>Kaydetmeyi tekrar dene</button>
           <p id="history-error" class="field-error" role="status" hidden></p>
         </section>
-        <section class="rail-examples" aria-labelledby="examples-title">
-          <h3 id="examples-title">Örnek olaylar</h3>
+        <details class="rail-examples">
+          <summary>Örnek olaylar</summary>
           <div id="example-cards" class="example-cards"></div>
           <p id="examples-status" class="muted" role="status">Örnekler yükleniyor…</p>
-        </section>
-        <section id="case-context" class="rail-context" hidden aria-labelledby="context-title">
-          <h3 id="context-title">Açık olay</h3>
-          <p id="case-name"></p>
-          <button id="show-case" class="text-button" type="button">Olay dosyasına git <span aria-hidden="true">→</span></button>
-        </section>
+        </details>
         <div class="rail-account">
           <div id="health" class="health" role="status" hidden><span id="source-status">Kaynaklar kontrol ediliyor…</span></div>
-          <button id="theme-toggle" class="text-button" type="button" aria-pressed="false">Açık tema</button>
-          <button id="open-profile" class="secondary" type="button" hidden></button>
         </div>
       </section>
     </aside>
 
     <section class="board-pane" aria-labelledby="result-title">
       <header class="board-heading">
-        <h1 id="result-title" tabindex="-1">Analiz Masası</h1>
-        <span class="live-banner" aria-live="polite"><button id="live-notice" type="button" class="secondary live-notice" hidden></button></span>
+        <h1 id="result-title" tabindex="-1">Dosya uyarıları</h1>
+        <span id="live-connection" class="live-connection" role="status">Mac bağlantısı kontrol ediliyor…</span>
         <a id="download" class="secondary" download="mitre_rag_analiz.json" hidden>JSON indir</a>
       </header>
-      <section id="view-map" class="board-view" aria-label="Kanıt haritası">
+      <section id="live-banner" class="live-banner" aria-label="Son dosya uyarısı">
+        <div role="status">
+          <strong id="live-notice-title">Canlı dosya uyarıları</strong>
+          <p id="live-notice-detail">Henüz dosya değişikliği yok.</p>
+        </div>
+        <button id="live-notice" type="button" class="secondary" hidden>İncelemeyi aç</button>
+      </section>
+      <nav class="panel-tabs" aria-label="Olay görünümleri">
+        <button type="button" data-view="alerts" aria-controls="view-alerts" aria-pressed="true">Uyarılar</button>
+        <button type="button" data-view="case" aria-controls="view-case" aria-pressed="false" disabled>İnceleme</button>
+        <button type="button" data-view="map" aria-controls="view-map" aria-pressed="false" disabled>Kanıt haritası</button>
+      </nav>
+      <section id="view-alerts" class="alerts-view" aria-label="Dosya uyarıları">
+        <header class="watched-header">
+          <h2>İzlenen dosyalar</h2>
+          <a class="secondary" id="add-live-files" href="mitrerag://add-files">Dosya ekle</a>
+        </header>
+        <p id="watched-empty" class="muted">Dosya ekleyince burada görünür.</p>
+        <div id="watched-files" class="watched-files" role="group" aria-label="Dosyaya göre uyarıları göster"></div>
+        <h2 id="live-event-heading" class="live-event-heading">Tüm uyarılar</h2>
+        <p id="live-empty" class="muted">Henüz dosya değişikliği yok.</p>
+        <ul id="live-events" class="live-events"></ul>
+      </section>
+      <section id="view-map" class="board-view" hidden aria-label="Kanıt haritası">
         <div class="board-tools" role="group" aria-label="Tuval yakınlaştırma">
           <button id="board-zoom-out" type="button" title="Uzaklaştır" aria-label="Uzaklaştır">−</button>
           <output id="board-zoom">100%</output>
@@ -202,7 +217,7 @@
 
     <section id="assistant-pane" class="assistant-pane" aria-labelledby="assistant-title">
       <header class="assistant-heading">
-        <h2 id="assistant-title">Analist Asistanı</h2>
+        <h2 id="assistant-title">Analist Sohbeti</h2>
       </header>
       <div id="assistant-log" class="assistant-log">
         <section id="sonuclar" aria-label="Analiz sohbeti" hidden>

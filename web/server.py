@@ -81,3 +81,14 @@ def ask(body: QuestionRequest):
                                        [turn.model_dump() for turn in body.history], body.method, body.k)
     except rag.RagError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/ask/live-file")
+def ask_live_file(body: QuestionRequest):
+    if not body.incident.strip() or not body.question.strip():
+        raise HTTPException(status_code=422, detail="Olay metni ve takip sorusu gerekli.")
+    try:
+        return service.answer_live_file(body.incident, body.question.strip(),
+                                        [turn.model_dump() for turn in body.history])
+    except rag.RagError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

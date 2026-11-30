@@ -7,11 +7,12 @@ from pathlib import Path
 import secrets
 from threading import Lock
 from time import monotonic
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from web.accounts import Account, SameOrigin, same_origin
 
@@ -19,6 +20,8 @@ ARCHIVE = Path(__file__).resolve().parent / "static" / "downloads" / "MITRE-RAG-
 LOOPBACK = {"127.0.0.1", "::1"}
 PAIR_SECONDS = 300
 ONLINE_SECONDS = 12
+MAX_WATCHED_FILES = 20
+EVENT_LIMIT = 200
 
 
 def local_only(request: Request):
@@ -33,8 +36,28 @@ class PairRequest(BaseModel):
     code: str = Field(min_length=20, max_length=80)
 
 
-class Change(BaseModel):
-    id: UUID
+class DemoSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tema: Literal["açık", "koyu"]
+    audit_enabled: StrictBool
+
+
+class DemoTransition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    before: DemoSettings
+    after: DemoSettings
+
+    def comparison(self):
+        before, after = self.before.model_dump(), self.after.model_dump()
+        changes = [{"key": key, "before": before[key], "after": after[key]}
+                   for key in before if before[key] != after[key]]
+        return {"changes": changes, "audit_enabled": self.after.audit_enabled,
+                "origin": "mac_agent"} if changes else None
+
+
+class FileLabel(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
 
     @field_validator("filename")
@@ -45,15 +68,28 @@ class Change(BaseModel):
         return value
 
 
+class WatchedFile(FileLabel):
+    id: UUID
+
+
+class Change(FileLabel):
+    id: UUID
+    file_id: UUID | None = None
+    demo_settings: DemoTransition | None = None
+
+
 class Report(BaseModel):
     change: Change | None = None
+    changes: list[Change] = Field(default_factory=list, max_length=MAX_WATCHED_FILES)
+    watched_files: list[WatchedFile] | None = Field(default=None, max_length=MAX_WATCHED_FILES)
 
 
 @dataclass
 class Device:
     token: str
     last_seen: float
-    events: deque = field(default_factory=lambda: deque(maxlen=30))
+    events: deque = field(default_factory=lambda: deque(maxlen=EVENT_LIMIT))
+    watched_files: list[dict] = field(default_factory=list)
 
 
 class LiveEvidence:
@@ -91,6 +127,7 @@ def live_status(request: Request, response: Response, account: Account):
             "online": device is not None and monotonic() - device.last_seen < ONLINE_SECONDS,
             "download_ready": ARCHIVE.is_file(),
             "events": list(device.events) if device else [],
+            "watched_files": device.watched_files if device else [],
         }
 
 
@@ -122,8 +159,11 @@ def pair(body: PairRequest, request: Request, response: Response):
         del state.codes[account_id]
         token = secrets.token_urlsafe(32)
         previous = state.devices.get(account_id)
-        state.devices[account_id] = Device(token, now, previous.events if previous else deque(maxlen=30))
-    return {"token": token}
+        device = Device(token, now)
+        if previous:
+            device.events = previous.events
+        state.devices[account_id] = device
+    return {"token": token, "demo_comparison": True, "multi_file": True}
 
 
 @router.post("/report", status_code=204, dependencies=[Depends(same_origin)])
@@ -137,14 +177,27 @@ def report(body: Report, request: Request):
                        if secrets.compare_digest(item.token, token)), None)
         if device is None:
             raise HTTPException(401, "Cihazı yeniden eşleştir.")
+        if body.watched_files is not None:
+            device.watched_files = [file.model_dump(mode="json") for file in body.watched_files]
         device.last_seen = monotonic()
-        change = body.change
-        if change and not any(event["id"] == str(change.id) for event in device.events):
-            device.events.appendleft({
-                "id": str(change.id),
+        seen = {event["id"] for event in device.events}
+        changes = [body.change, *body.changes] if body.change else body.changes
+        for change in changes:
+            event_id = str(change.id)
+            if event_id in seen:
+                continue
+            event = {
+                "id": event_id,
                 "filename": change.filename,
                 "received_at": datetime.now(timezone.utc).isoformat(),
-            })
+            }
+            if change.file_id:
+                event["file_id"] = str(change.file_id)
+            comparison = change.demo_settings.comparison() if change.demo_settings else None
+            if comparison:
+                event["comparison"] = comparison
+            device.events.appendleft(event)
+            seen.add(event_id)
 
 
 @router.delete("/device", status_code=204, dependencies=SameOrigin)
