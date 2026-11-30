@@ -37,7 +37,7 @@ function showAccountForm(register = false) {
 
 function showProfileName(account) {
   currentAccount = account;
-  byId("open-profile").textContent = account.name;
+  byId("open-profile").title = account.name;
   byId("open-profile").setAttribute("aria-label", `Profil · ${account.name}`);
 }
 
@@ -63,7 +63,7 @@ function offerLegacyImport() {
 async function openAccount(account) {
   showProfileName(account);
   byId("auth-page").hidden = true;
-  for (const id of ["open-profile", "workbench", "health"]) byId(id).hidden = false;
+  for (const id of ["open-profile", "open-live", "logout", "workbench", "health"]) byId(id).hidden = false;
   setBusy(true);
   try {
     await refreshChats();
@@ -122,22 +122,24 @@ byId("profile-form").addEventListener("submit", async event => {
 
 byId("logout").addEventListener("click", async () => {
   if (!mayLeaveChat()) return;
+  setNotice("session-error");
   byId("save-profile").disabled = byId("logout").disabled = true;
   try {
     await accountRequest("/api/auth/logout", {method: "POST"});
     currentAccount = null;
+    clearLiveEvidence();
     savedChats = [];
     resetCase(false);
     showHistoryError("");
-    profileDialog.close();
-    for (const id of ["open-profile", "workbench", "health", "import-chats"]) byId(id).hidden = true;
+    if (profileDialog.open) profileDialog.close();
+    for (const id of ["open-profile", "open-live", "logout", "workbench", "health", "import-chats"]) byId(id).hidden = true;
     byId("profile-form").reset();
     byId("profile-email").textContent = "";
     byId("auth-page").hidden = false;
     showAccountForm();
     byId("auth-email").focus();
   } catch (error) {
-    setNotice("profile-error", error.message);
+    setNotice("session-error", error.message);
   } finally {
     byId("save-profile").disabled = byId("logout").disabled = false;
   }

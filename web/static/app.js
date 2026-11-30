@@ -58,6 +58,9 @@ let lastResult = null;
 let selected = null;
 let running = false;
 let exportUrl = null;
+const liveCaseLabel = "Canlı Kanıt";
+const auditCaseLabel = "Güvenlik Denetimi";
+let liveDraft = null;
 let caseLabel = "";
 let caseSettings = null;
 let conversation = [];
@@ -78,6 +81,15 @@ const followupPrompts = [
   ["Neden bu teknik?", "Olay metnindeki dayanağı göster."],
   ["Hangi bilgi eksik?", "Eşleşmeyi doğrulamak için gerekenleri açıkla."],
   ["NIST hangi başlıkları öneriyor?", "Savunma ve izleme başlıklarını açıkla."],
+];
+const livePrompts = [
+  ["Bu uyarı neden geldi, neyi kontrol etmeliyim?", "Gözlemin ne olduğunu ve nasıl doğrulanabileceğini gör."],
+  ["Hangi bilgi eksik?", "Olayı değerlendirmek için hangi ek kayıtların gerektiğini gör."],
+  ["Bu bir saldırı mı?", "ATT&CK değerlendirmesi için hangi davranış kanıtının gerektiğini gör."],
+];
+const auditPrompts = [
+  ["Bu durum ne anlama geliyor ve nasıl doğrulayabilirim?", "Ajan ölçümünü ve ilgili Apple kaynağını incele."],
+  ["Bu bulguyu doğrulamak için hangi bilgi eksik?", "Ölçümün sınırlarını ve ek kontrolü gör."],
 ];
 const rows = new Map();
 const mapButtons = new Map();
@@ -127,16 +139,19 @@ async function fetchJson(url, options) {
 
 function updateAnswerRoute() {
   const followup = Boolean(lastResult);
-  const useSources = followup && isReadyQuestion(incident.value);
+  const live = followup && caseLabel === liveCaseLabel;
+  const eventOnly = live && lastResult.export.live_review?.sources.length === 0;
+  const audit = followup && caseLabel === auditCaseLabel;
+  const useSources = followup && !live && !audit && isReadyQuestion(incident.value);
   const route = byId("answer-route");
-  const label = useSources ? "Olay kaynakları" : modelName;
+  const label = eventOnly ? "Olay kaydı" : live || audit ? `Ollama · ${modelName}` : useSources ? "Olay kaynakları" : modelName;
   if (route.textContent !== label) route.textContent = label;
   route.hidden = !followup;
 
   const warning = byId("model-warning");
-  const needsModel = followup ? !useSources : byId("with-model").value === "local";
+  const needsModel = followup ? !useSources && !eventOnly : byId("with-model").value === "local";
   warning.hidden = !modelIssue || !needsModel;
-  const message = followup
+  const message = live ? modelIssue : followup
     ? `${modelIssue} Hazır sorular kullanılabilir.`
     : `${modelIssue} Arama sonuçları yine gösterilir.`;
   if (!warning.hidden && warning.textContent !== message) warning.textContent = message;
@@ -165,7 +180,7 @@ function renderError(target, message, detail, retry = true) {
 
 function setBusy(busy) {
   running = busy;
-  for (const id of ["submit", "mode", "limit", "with-model", "new-case", "open-profile", "import-chats", "retry-save"]) byId(id).disabled = busy;
+  for (const id of ["submit", "mode", "limit", "with-model", "new-case", "open-profile", "logout", "import-chats", "retry-save", "live-notice"]) byId(id).disabled = busy;
   for (const control of document.querySelectorAll(".example-card, .prompt-button, #saved-chats button")) {
     control.disabled = busy;
   }
@@ -174,8 +189,12 @@ function setBusy(busy) {
 }
 
 function showView(name) {
+  byId("view-audit").hidden = name !== "audit";
   byId("view-map").hidden = name !== "map";
+  byId("view-alerts").hidden = name !== "alerts";
   byId("view-case").hidden = name !== "case";
+  byId("result-title").textContent = name === "audit" ? "Güvenlik denetimi" : name === "alerts" ? "Canlı uyarılar" :
+    name === "map" ? "Kanıt haritası" : lastResult ? chatTitle() : "İnceleme";
   for (const control of document.querySelectorAll("[data-view][aria-pressed]")) {
     control.setAttribute("aria-pressed", String(control.dataset.view === name));
   }
@@ -203,18 +222,18 @@ function setConversationMode(ready) {
   byId("mode-options").hidden = ready;
   byId("answer-mode").hidden = ready;
   byId("prompts-title").textContent = ready ? "Sorabileceklerin" : "Örnek başlangıçlar";
-  byId("case-context").hidden = !ready;
   byId("workflow").hidden = ready;
   byId("source-preview").hidden = ready;
   byId("download").hidden = !ready;
-  byId("nav-attack").disabled = !ready;
+  document.querySelector('[data-view="map"]').disabled = !ready || caseLabel === auditCaseLabel;
   document.querySelector('[data-view="case"]').disabled = !ready;
   renderPrompts(ready);
   updateAnswerRoute();
 }
 
 function renderPrompts(ready) {
-  const prompts = ready ? followupPrompts : initialPrompts;
+  const prompts = !ready ? initialPrompts : caseLabel === auditCaseLabel ? auditPrompts
+    : caseLabel === liveCaseLabel ? livePrompts : followupPrompts;
   byId("prompt-grid").replaceChildren(...prompts.map(([question, description, sample]) => {
     const control = button(undefined, () => {
       if (ready) {
@@ -260,7 +279,11 @@ function renderSavedChats() {
 }
 
 function chatTitle() {
-  const text = caseLabel || lastResult.export.query.replace(/\s+/g, " ");
+  const event = lastResult.export.live_evidence;
+  const audit = lastResult.export.security_audit;
+  const text = audit ? `${audit.title} · ${audit.label}` : event?.kind === "app_launch" ? `${event.app_name} açıldı` :
+    event?.comparison ? `${liveComparisonDecision(event.comparison)} · ${event.filename}` :
+    caseLabel || lastResult.export.query.replace(/\s+/g, " ");
   return text.length > 56 ? text.slice(0, 55) + "…" : text;
 }
 
@@ -350,6 +373,7 @@ function resetCase(focus = true) {
   byId("retry-save").hidden = true;
   lastResult = null;
   caseLabel = "";
+  liveDraft = null;
   caseSettings = null;
   conversation = [];
   activeCitation = null;
@@ -358,11 +382,11 @@ function resetCase(focus = true) {
   mapButtons.clear();
   displayEvidence(false);
   evidenceBoard.render([], [], null);
-  showView("map");
+  showView("alerts");
   desktopEvidence.replaceChildren();
   byId("chat-history").replaceChildren();
   byId("model-block").replaceChildren();
-  byId("result-title").textContent = "Analiz Masası";
+  byId("result-title").textContent = "Dosya uyarıları";
   byId("analysis-error").hidden = true;
   byId("skip-results").hidden = true;
   byId("workspace-empty").hidden = false;
@@ -387,6 +411,122 @@ function loadExample(label) {
   incident.value = text;
   updateInput();
   incident.focus();
+}
+
+function analyzeLiveChange(change, comparison = null) {
+  if (running || !currentAccount || !mayLeaveChat()) return false;
+  resetCase(false);
+  caseLabel = liveCaseLabel;
+  liveDraft = {...change};
+  if (change.kind === "app_launch") {
+    incident.value = liveLaunchObservation(change);
+  } else {
+    if (comparison) liveDraft.comparison = comparison;
+    incident.value = `Yerel macOS izleyicisi, izlenmek üzere seçilen "${change.filename}" dosyasının ` +
+      `içeriğinin değiştiğini bildirdi. Bildirim panelde ${liveEventTime(change)} tarihinde alındı. ` +
+      "Dosyayı değiştiren süreç ve kullanıcı bu kayıtta bilinmiyor.";
+    if (comparison) {
+      const changes = comparison.changes.map(({key, before, after}) => `${key}: ${before} → ${after}`);
+      const origin = comparison.origin === "mac_agent" ? "Mac ajanının okuduğu değerler" : "Kullanıcının sağladığı JSON değerleri";
+      incident.value += " " + origin + " · " + changes.join(", ") + ".";
+    }
+  }
+  updateInput();
+  form.requestSubmit();
+  return true;
+}
+
+function liveEventTime(change) {
+  return new Date(change.observed_at ?? change.received_at).toLocaleString("tr-TR");
+}
+
+function liveLaunchObservation(event) {
+  return `Mac ajanı ${event.app_name} (${event.bundle_id}) uygulamasının ${liveEventTime(event)} tarihinde açıldığını kaydetti. Karar Normal. Kaydedilen davranış uygulama açılışıyla sınırlı.`;
+}
+
+function liveAssessment(data) {
+  const event = data.export.live_evidence;
+  if (event?.kind === "app_launch") return liveLaunchObservation(event);
+  if (event?.comparison) {
+    const origin = event.comparison.origin === "mac_agent"
+      ? "Önceki ve güncel değerler Mac ajanı tarafından dosyadan okundu."
+      : "Önceki ve güncel değerler kullanıcı tarafından sağlandı.";
+    return `Mac ajanı “${event.filename}” için değişiklik bildirdi. ${origin} ATT&CK eşleştirmesi için süreç veya davranış kaydı gerekli.`;
+  }
+  return event
+    ? `İzleyici “${event.filename}” dosyasının içeriğinde değişiklik algıladı. Panel uyarıyı ${liveEventTime(event)} tarihinde aldı. Kayıt, hangi ayarın değiştiğini veya dosyayı kimin düzenlediğini göstermiyor. ATT&CK eşleştirmesi için kanıt yetersiz.`
+    : "Bu kayıt bir dosya içeriği değişikliğini bildiriyor. Değişen ayar ve işlemi yapan kişi veya süreç kayıtlı değil. ATT&CK eşleştirmesi için kanıt yetersiz.";
+}
+
+function liveAuditChange(comparison) {
+  return comparison.changes.find(change => change.key === "audit_enabled" && change.before !== change.after);
+}
+
+function liveComparisonDecision(comparison) {
+  return liveAuditChange(comparison) ? "İncele" : "Normal";
+}
+
+function liveComparisonRule(comparison) {
+  const audit = liveAuditChange(comparison);
+  if (!audit) return "Denetim ayarı bu olayda değişmedi.";
+  return audit.after
+    ? "Dosyadaki denetim ayarı açıldı. Değişikliğin onayını ve kayıtların yeniden oluştuğunu kontrol et."
+    : "Dosyadaki denetim ayarı kapatıldı. Değişikliğin onayını ve beklenen denetim kayıtlarını kontrol et.";
+}
+
+function renderLiveComparison(comparison) {
+  const card = element("section", undefined, "live-comparison-card");
+  const heading = element("h3", `${liveComparisonDecision(comparison)} · Ayar değişikliği`);
+  const table = element("table");
+  const headings = table.createTHead().insertRow();
+  for (const label of ["Ayar", "Önceki", "Güncel"]) {
+    const cell = element("th", label);
+    cell.scope = "col";
+    headings.append(cell);
+  }
+  const body = table.createTBody();
+  for (const {key, before, after} of comparison.changes) {
+    const row = body.insertRow();
+    for (const value of [key, before, after]) row.insertCell().textContent = String(value);
+  }
+  card.append(heading, table, element("p", liveComparisonRule(comparison)));
+  return card;
+}
+
+function followupEvidence(data) {
+  const {query, live_evidence: event} = data.export;
+  if (!event) return query;
+  if (event.kind === "app_launch") return liveLaunchObservation(event);
+  const comparison = event.comparison;
+  if (!comparison) return query + "\nGözlemin kapsamı: dosya içeriğinin değişmesi. Değişen değerler ve değişikliği yapan kullanıcı veya süreç bilinmiyor.";
+  const fields = comparison.changes.map(({key, before, after}) => `${key}: ${before} → ${after}`).join(", ");
+  return `${query}\nGözlenen alan farkları: ${fields}.\nKarar: ${liveComparisonDecision(comparison)}. ${liveComparisonRule(comparison)} ` +
+    "Gözlem dosya içeriğiyle sınırlı. Çalışan sistemin durumu ve işlemi yapan kullanıcı veya süreç kaydedilmedi.";
+}
+
+function startAnalysisWithLiveContext() {
+  if (running || !lastResult || !mayLeaveChat()) return;
+  const previous = lastResult.export.query;
+  resetCase(false);
+  incident.value = `Canlı gözlem: ${previous}\n\nEk kanıt: `;
+  updateInput();
+  openView("chat");
+  incident.setSelectionRange(incident.value.length, incident.value.length);
+}
+
+function openAuditReview(control) {
+  if (running || !currentAccount || !mayLeaveChat()) return;
+  resetCase(false);
+  caseLabel = auditCaseLabel;
+  caseSettings = {method: "semantic", k: 3};
+  const empty = {status: "empty", items: [], error: null};
+  lastResult = {attack: empty, nist: empty, explanation: null, duration_ms: 0,
+    export: {query: `${control.title} · ${control.label} · ${liveEventTime({observed_at: control.observed_at})}`,
+      security_audit: control}};
+  renderResults(lastResult, caseSettings.method, caseSettings.k);
+  setConversationMode(true);
+  incident.value = "Bu durum ne anlama geliyor ve nasıl doğrulayabilirim?";
+  form.requestSubmit();
 }
 
 function nudgeTo(element) {
@@ -415,7 +555,7 @@ function appendSources(panel, sources, needed, heading = "h4") {
   if (sources.length) {
     const citations = element("ul", undefined, "model-citations");
     for (const [index, source] of sources.entries()) {
-      const id = source.attack_id ?? source.nist_id;
+      const id = source.attack_id ?? source.nist_id ?? source.source_id;
       const key = source.attack_id ? `attack:${id}` : `nist:${id}`;
       const label = `[${index + 1}] ${id}`;
       const control = rows.has(key)
@@ -424,6 +564,14 @@ function appendSources(panel, sources, needed, heading = "h4") {
       if (!control) continue;
       const item = element("li");
       item.append(control);
+      if (source.document_type) {
+        item.append(element("span", `${source.name} · ${source.document_type}`, "muted"));
+        if (source.evidence_quote) {
+          item.append(element("small", "Türkçe kaynak özeti", "muted"),
+            element("blockquote", source.evidence_quote, "source-text"));
+        }
+        item.append(element("small", `Erişim ${source.accessed_at} · Arama puanı ${source.retrieval_score}`, "muted"));
+      }
       citations.append(item);
     }
     panel.append(element(heading, "Yanıtın kaynakları"), citations);
@@ -438,8 +586,13 @@ function appendSources(panel, sources, needed, heading = "h4") {
 function renderFollowup(question, answer, focus = true) {
   const history = byId("chat-history");
   const response = makeTurn("MITRE-RAG", answer.text, "assistant");
-  const origin = answer.model || (isReadyQuestion(question) ? "Olay kaynakları" : "");
+  const origin = answer.model ? `Ollama · ${answer.model}` : answer.origin || (isReadyQuestion(question) ? "Olay kaynakları" : "");
   if (origin) response.firstElementChild.append(element("span", origin, "answer-origin"));
+  if (answer.observation) {
+    const record = answer.observation;
+    response.append(element("p", `Ölçülen durum · ${record.title}: ${record.label} · ${liveEventTime({observed_at: record.observed_at})}`, "source-note"));
+  }
+  appendReviewChecks(response, answer.checks);
   appendSources(response, answer.sources, answer.additional_data_needed);
   history.append(makeTurn("Sen", question, "analyst"), response);
   if (focus) {
@@ -449,14 +602,35 @@ function renderFollowup(question, answer, focus = true) {
   }
 }
 
+function appendReviewChecks(panel, steps) {
+  if (!steps?.length) return;
+  const checks = element("ol", undefined, "missing-context");
+  for (const step of steps) checks.append(element("li", step));
+  panel.append(element("h4", "Nasıl doğrularım?"), checks);
+}
+
 async function submitAnalysis(text) {
   const method = byId("mode").value;
   const k = Number(byId("limit").value);
-  const wantsExplanation = byId("with-model").value === "local";
-  const data = await fetchJson("/api/analyze", {
+  const wantsExplanation = !liveDraft && byId("with-model").value === "local";
+  const empty = {status: "empty", items: [], error: null};
+  const data = liveDraft ? {
+    attack: empty, nist: empty, explanation: null,
+    export: {query: text, live_evidence: liveDraft}, duration_ms: 0,
+  } : await fetchJson("/api/analyze", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({text, mode: method, k, attack_method: method}),
   });
+  if (liveDraft) {
+    try {
+      data.export.live_review = await fetchJson("/api/review/live", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(liveDraft),
+        signal: AbortSignal.timeout(3000),
+      });
+    } catch {
+      data.export.live_review = null;
+    }
+  }
   if (!data.export) {
     throw new Error([data.attack.error, data.nist.error].filter(Boolean).join(" · "));
   }
@@ -565,9 +739,16 @@ async function submitFollowup(question, answer) {
   const history = conversation.slice(-3).map(({question, answer}) => ({
     question, answer: answer.text.slice(0, 800),
   }));
-  answer ??= await fetchJson("/api/ask", {
+  const live = caseLabel === liveCaseLabel;
+  const control = lastResult.export.security_audit;
+  const route = live ? "/api/ask/live-file" : "/api/ask";
+  answer ??= control ? await accountRequest("/api/live-evidence/audit/ask", {
+    ...jsonRequest("POST", {device_id: control.device_id, check_id: control.id, expected_status: control.status, question}),
+    signal: AbortSignal.timeout(95_000),
+  }) : await fetchJson(route, {
     method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({incident: lastResult.export.query, question, history, ...caseSettings}),
+    body: JSON.stringify({incident: followupEvidence(lastResult), question, history, ...caseSettings,
+      event: live ? lastResult.export.live_evidence : undefined}),
     signal: AbortSignal.timeout(95_000),
   });
   conversation.push({question, answer});
@@ -592,7 +773,10 @@ form.addEventListener("submit", async (event) => {
   }
 
   const followup = Boolean(lastResult);
-  const readyAnswer = followup ? answerFromCase(text, lastResult) : null;
+  const liveChange = caseLabel === liveCaseLabel;
+  const audit = caseLabel === auditCaseLabel;
+  const readyAnswer = followup && !liveChange && !audit ? answerFromCase(text, lastResult) : null;
+  const eventOnly = followup && liveChange && lastResult.export.live_review?.sources.length === 0;
   const draft = incident.value;
   byId("analysis-error").hidden = true;
   setBusy(true);
@@ -605,8 +789,8 @@ form.addEventListener("submit", async (event) => {
   spinner.setAttribute("aria-hidden", "true");
   elapsed.setAttribute("aria-hidden", "true");
   const progressLabel = followup
-    ? (readyAnswer ? "Olay kaynakları inceleniyor…" : `${modelName} yanıt hazırlıyor…`)
-    : "Adaylar aranıyor…";
+    ? (readyAnswer || eventOnly ? "Olay kaydı inceleniyor…" : `Ollama · ${modelName} yanıt hazırlıyor…`)
+    : liveChange ? "Canlı kayıt açılıyor…" : "Adaylar aranıyor…";
   progress.append(spinner, element("span", progressLabel), elapsed);
   pending.replaceChildren(makeTurn("Sen", text, "analyst"), progress);
   pending.hidden = false;
@@ -618,12 +802,22 @@ form.addEventListener("submit", async (event) => {
   }, 1000);
   try {
     if (followup) await submitFollowup(text, readyAnswer);
-    else await submitAnalysis(text);
+    else {
+      await submitAnalysis(text);
+      if (liveChange) {
+        incident.value = livePrompts[0][0];
+        incident.focus();
+        nudgeTo(incident);
+      }
+    }
   } catch (error) {
     incident.value = draft;
-    renderError(byId("analysis-error"), followup
-      ? "Yerel model bu soruyu tamamlayamadı. Tekrar deneyebilir veya hazır sorulardan birini kullanabilirsin."
-      : "Olay analizi tamamlanamadı.", followup ? null : error.message);
+    const failure = liveChange && followup ? "Canlı olay sorusu yanıtlanamadı."
+      : followup ? "Yerel model bu soruyu tamamlayamadı. Tekrar deneyebilir veya hazır sorulardan birini kullanabilirsin."
+      : "Olay analizi tamamlanamadı.";
+    const detail = liveChange && followup && error.status === 404 ? "Web panelini Terminal’den yeniden başlat."
+      : error.name === "TimeoutError" ? "Model yanıtı beklenirken süre doldu." : error.message;
+    renderError(byId("analysis-error"), failure, audit || liveChange || !followup ? detail : null);
   } finally {
     clearInterval(timer);
     pending.replaceChildren();
@@ -635,7 +829,10 @@ form.addEventListener("submit", async (event) => {
 });
 
 incident.addEventListener("input", () => {
-  if (!lastResult) caseLabel = "";
+  if (!lastResult) {
+    caseLabel = "";
+    liveDraft = null;
+  }
   updateInput();
 });
 incident.addEventListener("keydown", (event) => {
@@ -664,16 +861,7 @@ byId("retry-save").addEventListener("click", async () => {
 window.addEventListener("beforeunload", event => {
   if (unsavedChat) event.preventDefault();
 });
-byId("show-case").addEventListener("click", () => openView("case"));
 byId("board-start").addEventListener("click", () => openView("chat"));
-byId("nav-attack").addEventListener("click", () => {
-  showView("case");
-  const attack = sourceGroups.querySelector(".source-attack h3");
-  if (!attack) return;
-  attack.tabIndex = -1;
-  attack.focus({preventScroll: true});
-  nudgeTo(attack);
-});
 byId("close-evidence").addEventListener("click", () => displayEvidence(false));
 byId("evidence-sidebar").addEventListener("keydown", event => {
   if (event.key === "Escape") displayEvidence(false);
@@ -690,7 +878,7 @@ byId("toggle-navigation").addEventListener("click", event => {
 function applyTheme(light) {
   document.documentElement.dataset.theme = light ? "light" : "dark";
   const control = byId("theme-toggle");
-  control.setAttribute("aria-pressed", String(light));
+  control.textContent = light ? "Koyu moda geç" : "Açık moda geç";
 }
 try {
   applyTheme(localStorage.getItem("mitre-rag.theme") === "light");
@@ -860,13 +1048,15 @@ function renderEvidence(row) {
 function renderEvidenceMap(data, method) {
   const query = data.export.query;
   const count = rows.size;
+  const live = caseLabel === liveCaseLabel;
   const excerpt = query.length > 154 ? query.slice(0, 151) + "…" : query;
   const cards = [
     {id: "incident", type: "incident", label: "Olay kaydı", text: excerpt, x: 0, y: 84,
       action: () => openView("case")},
     {id: "analysis", type: "analysis", label: "Analiz sonucu", x: 228, y: 162,
-      text: count ? `${count} aday eşleşme` : "Aday eşleşme bulunamadı",
-      meta: modeLabels[method], action: () => openView("case")},
+      text: data.export.live_evidence?.kind === "app_launch" ? "Uygulama açılışı gözlemlendi"
+        : live ? "Dosya değişikliği gözlemlendi" : count ? `${count} aday eşleşme` : "Aday eşleşme bulunamadı",
+      meta: live ? "ATT&CK için kanıt yetersiz" : modeLabels[method], action: () => openView("case")},
   ];
   const links = [["incident", "analysis"]];
   let baseY = 0;
@@ -1075,8 +1265,26 @@ function renderModel(data, method, k, waitingForExplanation) {
   const title = element("h3", "MITRE-RAG");
   title.id = "model-title";
   title.tabIndex = -1;
-  header.append(title, element("p", "Kaynak taramasına dayalı ön değerlendirme", "model-runtime mono"));
+  const live = caseLabel === liveCaseLabel;
+  const review = data.export.live_review;
+  const audited = data.export.security_audit;
+  const origin = audited ? "Ajan kanıtı" : live ? (review?.sources.length ? "İnceleme · Olay kaydı ve NIST" : "Uyarı kaydı")
+    : "Kaynak taramasına dayalı ön değerlendirme";
+  header.append(title, element("p", origin, "model-runtime mono"));
   block.append(header);
+  if (audited) {
+    block.append(element("p", `${audited.title} · ${audited.label}`, "model-text"),
+      element("p", audited.explanation || audited.evidence, "source-note"),
+      element("code", `${audited.rule_id} · ${audited.method}`, "mono"));
+    return;
+  }
+  if (live) {
+    block.append(element("p", review?.finding ?? liveAssessment(data), "model-text"));
+    appendReviewChecks(block, review?.checks);
+    if (review) appendSources(block, review.sources, review.additional_data_needed);
+    block.append(button("Ek kanıtla yeniden analiz et", startAnalysisWithLiveContext, "response-action"));
+    return;
+  }
   renderSearchAssessment(block, data);
 
   const answer = element("section", undefined, "ollama-answer");
@@ -1104,19 +1312,25 @@ function renderModel(data, method, k, waitingForExplanation) {
 
 function renderResults(data, method, k, waitingForExplanation = false) {
   rows.clear();
-  sourceGroups.replaceChildren(renderSource("attack", data.attack), renderSource("nist", data.nist));
-  showView("map");
+  const comparison = data.export.live_evidence?.comparison;
+  const control = data.export.security_audit;
+  if (control) {
+    sourceGroups.replaceChildren(element("p", `${control.rule_id} · ${control.method} · ${control.evidence}`, "source-note"));
+  } else if (caseLabel === liveCaseLabel) {
+    sourceGroups.replaceChildren(element("p", liveAssessment(data), "source-note"));
+    if (comparison) sourceGroups.append(renderLiveComparison(comparison));
+  } else {
+    sourceGroups.replaceChildren(renderSource("attack", data.attack), renderSource("nist", data.nist));
+  }
   renderEvidenceMap(data, method);
   renderSourceFilter("attack");
   renderSourceFilter("nist");
   results.hidden = false;
   byId("skip-results").hidden = false;
   byId("workspace-empty").hidden = true;
-  const title = chatTitle();
-  byId("case-name").textContent = title;
-  byId("result-title").textContent = title;
   byId("first-message").textContent = data.export.query;
   byId("analyzed-text").textContent = data.export.query;
+  showView("case");
   selectRow(rows.keys().next().value ?? null);
   renderModel(data, method, k, waitingForExplanation);
   updateExport();

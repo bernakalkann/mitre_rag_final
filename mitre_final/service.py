@@ -25,8 +25,14 @@ EXAMPLES = {
     "Yetersiz bağlam": "Kullanıcı bilgisayarında hesap makinesini açtı.",
 }
 SEARCH_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError)
-_ANALYSIS_LOCK = Lock()
+_SEARCH_LOCK = Lock()
+_MODEL_LOCK = Lock()
 os.environ.setdefault("HF_HOME", str(ROOT / "data/model_cache"))
+
+
+def generate_audit_answer(control, question, sources, prompt):
+    with _MODEL_LOCK:
+        return rag.LocalOllama().generate_from_sources({"observation": control, "question": question}, sources, prompt)
 
 
 def read_attack_manifest(index_dir=INDEX_DIR):
@@ -46,7 +52,7 @@ def analyze(text, mode="semantic", k=DEFAULT_K, *, index_dir=INDEX_DIR, attack_m
     started = monotonic()
     manifest = read_attack_manifest(index_dir)
     attack_result, nist_result, explanation, errors = None, None, None, {}
-    with _ANALYSIS_LOCK:
+    with _SEARCH_LOCK:
         try:
             nist_result = nist.search_nist(text, top_k=k,
                                            model_id=manifest.get("model_id") or search.DEFAULT_MODEL,
@@ -54,18 +60,20 @@ def analyze(text, mode="semantic", k=DEFAULT_K, *, index_dir=INDEX_DIR, attack_m
         except SEARCH_ERRORS as exc:
             errors["nist"] = str(exc)
 
-        if mode == "rag":
-            try:
-                options = {"method": attack_method} if attack_method != "semantic" else {}
-                attack_result = rag.run_rag(text, index_dir, k, offline=True, **options)
-                explanation = {"status": "ok", "text": attack_result["summary"],
-                               "sources": attack_result["matches"],
-                               "additional_data_needed": attack_result["additional_data_needed"],
-                               "error": None}
-            except SEARCH_ERRORS as exc:
-                explanation = {"status": "error", "text": None, "sources": [], "error": str(exc)}
+    if mode == "rag":
+        try:
+            with _MODEL_LOCK:
+                attack_result = rag.run_rag(text, index_dir, k, offline=True,
+                                            method=attack_method, search_lock=_SEARCH_LOCK)
+            explanation = {"status": "ok", "text": attack_result["summary"],
+                           "sources": attack_result["matches"],
+                           "additional_data_needed": attack_result["additional_data_needed"],
+                           "error": None}
+        except SEARCH_ERRORS as exc:
+            explanation = {"status": "error", "text": None, "sources": [], "error": str(exc)}
 
-        if attack_result is None:
+    if attack_result is None:
+        with _SEARCH_LOCK:
             try:
                 method = attack_method if mode == "rag" else mode
                 method_options = {"method": method} if method != "semantic" else {}
@@ -98,8 +106,83 @@ def answer_question(incident, question, history, method="semantic", k=DEFAULT_K)
                        for i, item in enumerate(nist_items, start=1))
     if not sources:
         raise rag.RagError("Bu olay için dayanak alınamadı. Olay metnini ve arama kaynaklarını kontrol edin.")
-    with _ANALYSIS_LOCK:
-        raw, generation = rag.LocalOllama().answer_question(incident, question, history, sources)
+    return _generate_followup(incident, question, history, sources)
+
+
+def _live_nist_sources(*ids):
+    try:
+        catalog = json.loads(nist.CATALOG_PATH.read_bytes())
+        records = {record["id"]: record for record in catalog["outcomes"]}
+        return [{"source_id": f"N{index}", "nist_id": key, "name": records[key]["category"],
+                 "excerpt": records[key]["description"], "source_url": catalog["source_url"]}
+                for index, key in enumerate(ids, start=1)]
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        raise rag.RagError("Canlı olay incelemesi için NIST kaydı yüklenemedi.") from exc
+
+
+def review_live_event(event):
+    if event.get("kind") == "app_launch":
+        return {"finding": f"{event['app_name']} açıldı. Kaydedilen davranış uygulama açılışıyla sınırlı.",
+                "checks": [], "sources": [], "additional_data_needed": []}
+
+    changes = (event.get("comparison") or {}).get("changes", [])
+    audit = next((change for change in changes if change["key"] == "audit_enabled"
+                  and change["before"] != change["after"]), None)
+    if audit is None:
+        theme = next((change for change in changes if change["key"] == "tema"), None)
+        if theme:
+            return {"finding": f"Tema {theme['before']} → {theme['after']} olarak değişti. Denetim ayarı değişmedi.",
+                    "checks": [], "sources": [], "additional_data_needed": []}
+        return {"finding": "Dosya içeriği değişti. Değişen alanlar bu kayıtta bulunmuyor.",
+                "checks": ["Önceki ve güncel dosya sürümlerini karşılaştır."], "sources": [],
+                "additional_data_needed": ["Değişen alanlar ve değişikliğe ait uygulama kaydı"]}
+
+    enabled = audit["after"]
+    transition = "kapalı → açık" if enabled else "açık → kapalı"
+    effect = ("Uygulama bu ayarı uyguladıysa denetim kayıtlarının yeniden oluşması beklenir."
+              if enabled else "Uygulama bu ayarı uyguladıysa yeni denetim kayıtları eksik kalabilir.")
+    return {
+        "finding": f"Dosyada denetim kaydı ayarı {transition} olarak değişti. {effect}",
+        "checks": ["Ayar değişikliğinin zamanı ile onaylı değişiklik kaydını karşılaştır.",
+                   "Uygulamanın bu dosyayı okuduğunu ve yeni ayarı uyguladığını doğrula.",
+                   "Test ortamında denetim kaydı üretmesi beklenen zararsız bir işlem yap. İşlemin zamanına ait kaydı günlükte ara."],
+        "additional_data_needed": ["Uygulamanın ayarı yüklediğini gösteren kayıt",
+                                   "Değişiklikten sonraki bir işleme ait uygulama günlüğü",
+                                   "ATT&CK değerlendirmesi için değişikliği yapan süreç ve işlem bağlamı"],
+        "sources": _live_nist_sources("PR.PS-01", "PR.PS-04"),
+    }
+
+
+def answer_live_file(incident, question, history, *, event=None):
+    if event is None:
+        return _generate_followup(incident, question, history, _live_nist_sources("PR.PS-04"), live_file=True)
+
+    review = review_live_event(event)
+    sources = review["sources"]
+    if sources:
+        context = json.dumps({"observation": event, "finding": review["finding"],
+                              "verification_steps": review["checks"],
+                              "missing_evidence": review["additional_data_needed"]}, ensure_ascii=False)
+        try:
+            answer = _generate_followup(context, question, history, sources, live_file=True)
+            if answer["sources"]:
+                return {**answer, "checks": review["checks"]}
+        except rag.RagError:
+            pass
+
+    explanation = {"PR.PS-01": "Ayar değişikliğini onaylı yapılandırma kaydıyla karşılaştır.",
+                   "PR.PS-04": "Denetim kayıtlarının üretilip izlemeye sunulduğunu doğrula."}
+    return {"text": review["finding"], "checks": review["checks"],
+            "sources": [{**source, "evidence_quote": source["excerpt"],
+                         "explanation": explanation[source["nist_id"]]} for source in sources],
+            "additional_data_needed": review["additional_data_needed"],
+            "origin": "Kural ve NIST kaynakları" if sources else "Olay kaydı"}
+
+
+def _generate_followup(incident, question, history, sources, *, live_file=False):
+    options = {"live_file": True} if live_file else {}
+    with _MODEL_LOCK:
+        raw, generation = rag.LocalOllama().answer_question(incident, question, history, sources, **options)
     checked = rag.validate_answer(raw, sources)
     return {"text": checked["summary"], "sources": checked["matches"],
             "additional_data_needed": checked["additional_data_needed"],

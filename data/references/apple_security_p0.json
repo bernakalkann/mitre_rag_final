@@ -1,0 +1,38 @@
+[
+  {
+    "source_id": "APPLE-FW-SEC", "control": "firewall", "document_type": "Apple Platform Security",
+    "name": "Firewall security in macOS", "source_url": "https://support.apple.com/guide/security/firewall-security-in-macos-seca0e83763f/web",
+    "accessed_at": "2026-11-30", "keywords": "güvenlik duvarı kapalı risk gelen bağlantılar ağ firewall",
+    "excerpt": "Apple'ın güvenlik rehberine göre macOS güvenlik duvarı, uygulamalara gelen ağ bağlantılarını denetler. Yerleşik veya imzalı uygulamalar için ayrı izinler tanımlanabilir. Kapalı olması tek başına ağda bir güvenlik olayı gerçekleştiğini göstermez."
+  },
+  {
+    "source_id": "APPLE-FW-HELP", "control": "firewall", "document_type": "Mac Kullanma Kılavuzu",
+    "name": "Change Firewall settings on Mac", "source_url": "https://support.apple.com/en-gb/guide/mac-help/mh11783/mac",
+    "accessed_at": "2026-11-30", "keywords": "sistem ayarları ağ nasıl doğrularım seçenekler açma iyileştirme kontrol",
+    "excerpt": "Apple, güvenlik duvarı durumunun Sistem Ayarları içindeki Ağ ve Güvenlik Duvarı ekranında kontrol edilebildiğini belirtir. Bu ekrandaki seçenekler, gelen bağlantılar ve uygulama bazlı izinler hakkında bilgi verir."
+  },
+  {
+    "source_id": "APPLE-FV", "control": "filevault", "document_type": "Apple Platform Security",
+    "name": "Volume encryption with FileVault in macOS", "source_url": "https://support.apple.com/guide/security/volume-encryption-with-filevault-sec4c6dc1b6e/web",
+    "accessed_at": "2026-11-30", "keywords": "disk şifreleme başlangıç birimi filevault apple silicon parola",
+    "excerpt": "FileVault, başlangıç birimindeki veriye erişimi oturum açma kimlik bilgileri veya kurtarma anahtarıyla korur. Apple silicon aygıtlarda FileVault kapalıyken de dahili depolama donanım düzeyinde şifrelenebilir. FileVault durumu ile donanım şifrelemesi farklı gözlemlerdir."
+  },
+  {
+    "source_id": "APPLE-GK", "control": "gatekeeper", "document_type": "Apple Platform Security",
+    "name": "Gatekeeper and runtime protection in macOS", "source_url": "https://support.apple.com/guide/security/gatekeeper-and-runtime-protection-sec5599b66df/web",
+    "accessed_at": "2026-11-30", "keywords": "yazılım imza indirilen uygulama gatekeeper notarization",
+    "excerpt": "Gatekeeper, App Store dışından indirilen yazılım ilk kez açıldığında geliştirici kimliğini, Apple noter onayını ve yazılımın değiştirilip değiştirilmediğini kontrol eder."
+  },
+  {
+    "source_id": "APPLE-SIP", "control": "sip", "document_type": "Apple Platform Security",
+    "name": "System Integrity Protection", "source_url": "https://support.apple.com/guide/security/system-integrity-protection-secb7ea06b49/web",
+    "accessed_at": "2026-11-30", "keywords": "sip sistem bütünlüğü korunan sistem dosyaları yönetici",
+    "excerpt": "Sistem Bütünlüğü Koruması, kritik dosya sistemi konumlarını değişikliklere karşı sınırlar ve yönetici ayrıcalığıyla çalışan süreçler için de geçerlidir."
+  },
+  {
+    "source_id": "APPLE-SSH", "control": "ssh", "document_type": "Mac Kullanma Kılavuzu",
+    "name": "Allow a remote computer to access your Mac", "source_url": "https://support.apple.com/guide/mac-help/allow-a-remote-computer-to-access-your-mac-mchlp1066/mac",
+    "accessed_at": "2026-11-30", "keywords": "uzaktan oturum açma ssh paylaşım izinli kullanıcılar sftp",
+    "excerpt": "Apple, Uzaktan Oturum Açma özelliğinin SSH veya SFTP üzerinden erişim sağladığını belirtir. Durum ve hangi kullanıcıların erişebildiği Sistem Ayarları içindeki Genel ve Paylaşım ekranından incelenebilir."
+  }
+]
