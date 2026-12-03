@@ -74,7 +74,7 @@ class LiveFileEvent(live_evidence.FileLabel):
 
 class LiveAppEvent(live_evidence.AppLaunch):
     kind: Literal["app_launch"]
-    app_name: Literal["Hesap Makinesi"]
+    app_name: str = Field(min_length=1, max_length=100)
 
 
 class LiveQuestionRequest(QuestionRequest):

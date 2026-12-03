@@ -189,12 +189,21 @@ function setBusy(busy) {
 }
 
 function showView(name) {
+  const liveView = ["alerts", "files", "apps"].includes(name);
   byId("view-audit").hidden = name !== "audit";
   byId("view-map").hidden = name !== "map";
-  byId("view-alerts").hidden = name !== "alerts";
+  byId("view-alerts").hidden = !liveView;
+  byId("view-logs").hidden = name !== "logs";
+  byId("file-desktop").hidden = name !== "files";
+  byId("app-desktop").hidden = name !== "apps";
   byId("view-case").hidden = name !== "case";
-  byId("result-title").textContent = name === "audit" ? "Güvenlik denetimi" : name === "alerts" ? "Canlı uyarılar" :
-    name === "map" ? "Kanıt haritası" : lastResult ? chatTitle() : "İnceleme";
+  const titles = {audit: "Güvenlik denetimi", alerts: "Canlı uyarılar", files: "Dosya takibi",
+    apps: "Uygulama takibi", logs: "Güvenlik günlükleri", map: "Kanıt haritası"};
+  byId("result-title").textContent = titles[name] ?? (lastResult ? chatTitle() : "İnceleme");
+  if (liveView) {
+    byId("view-alerts").dataset.scope = name;
+    renderLiveWorkspace();
+  }
   for (const control of document.querySelectorAll("[data-view][aria-pressed]")) {
     control.setAttribute("aria-pressed", String(control.dataset.view === name));
   }
@@ -386,7 +395,6 @@ function resetCase(focus = true) {
   desktopEvidence.replaceChildren();
   byId("chat-history").replaceChildren();
   byId("model-block").replaceChildren();
-  byId("result-title").textContent = "Dosya uyarıları";
   byId("analysis-error").hidden = true;
   byId("skip-results").hidden = true;
   byId("workspace-empty").hidden = false;

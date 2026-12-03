@@ -16,4 +16,5 @@ xcrun swiftc -parse-as-library -O -target "$(uname -m)-apple-macos13" \
 codesign --force --sign - "$app"
 ditto -c -k --keepParent "$app" "$work/companion.zip"
 mv "$work/companion.zip" "$archive"
+sh "$root/scripts/prepare_mac_app_icons.sh"
 printf '%s\n' "$archive"

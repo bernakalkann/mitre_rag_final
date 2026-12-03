@@ -1,6 +1,8 @@
 """Account-scoped live events from the macOS companion on the same machine."""
 
 from collections import deque
+from base64 import b64decode
+from binascii import Error as Base64Error
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from web.accounts import Account, SameOrigin, same_origin
-from web import security_audit
+from web import mac_security_logs, security_audit
 from mitre_final import rag
 
 ARCHIVE = Path(__file__).resolve().parent / "static" / "downloads" / "MITRE-RAG-Canli-Kanit-Mac.zip"
@@ -25,6 +27,7 @@ PAIR_SECONDS = 300
 ONLINE_SECONDS = 12
 MAX_WATCHED_FILES = 20
 EVENT_LIMIT = 200
+CALCULATOR_ID = "com.apple.calculator"
 
 
 def local_only(request: Request):
@@ -82,16 +85,52 @@ class Change(FileLabel):
     demo_settings: DemoTransition | None = None
 
 
-class AppLaunch(BaseModel):
+class AppLabel(BaseModel):
+    bundle_id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    app_name: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("app_name")
+    @classmethod
+    def printable_app_name(cls, value):
+        if value is not None and (not value.strip() or not value.isprintable()):
+            raise ValueError("Geçerli bir uygulama adı gönder.")
+        return value
+
+    def display_name(self):
+        if self.bundle_id == CALCULATOR_ID:
+            return "Hesap Makinesi"
+        return self.app_name or self.bundle_id
+
+
+class AppLaunch(AppLabel):
     id: UUID
-    bundle_id: Literal["com.apple.calculator"]
     observed_at: AwareDatetime
+
+
+class WatchedApp(AppLabel):
+    icon_png: str | None = Field(default=None, max_length=40_000)
+
+    @field_validator("icon_png")
+    @classmethod
+    def small_png(cls, value):
+        if value is None:
+            return None
+        try:
+            png = b64decode(value, validate=True)
+        except (Base64Error, ValueError) as exc:
+            raise ValueError("Geçerli bir PNG uygulama simgesi gönder.") from exc
+        if not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") or len(png) < 33:
+            raise ValueError("Geçerli bir PNG uygulama simgesi gönder.")
+        if any(not 1 <= int.from_bytes(field, "big") <= 96 for field in (png[16:20], png[20:24])):
+            raise ValueError("Uygulama simgesi en fazla 96 × 96 piksel olabilir.")
+        return value
 
 
 class Report(BaseModel):
     change: Change | None = None
     changes: list[Change] = Field(default_factory=list, max_length=MAX_WATCHED_FILES)
     watched_files: list[WatchedFile] | None = Field(default=None, max_length=MAX_WATCHED_FILES)
+    watched_apps: list[WatchedApp] | None = Field(default=None, max_length=20)
     app_launches: list[AppLaunch] = Field(default_factory=list, max_length=EVENT_LIMIT)
     security_scan: security_audit.Scan | None = None
 
@@ -102,6 +141,7 @@ class Device:
     last_seen: float
     events: deque = field(default_factory=lambda: deque(maxlen=EVENT_LIMIT))
     watched_files: list[dict] = field(default_factory=list)
+    watched_apps: list[dict] = field(default_factory=list)
     audit_device_id: str | None = None
     scan_request: UUID | None = None
     last_report_at: str | None = None
@@ -143,6 +183,7 @@ def live_status(request: Request, response: Response, account: Account):
             "download_ready": ARCHIVE.is_file(),
             "events": list(device.events) if device else [],
             "watched_files": device.watched_files if device else [],
+            "watched_apps": device.watched_apps if device else [],
         }
 
 
@@ -178,7 +219,8 @@ def pair(body: PairRequest, request: Request, response: Response):
         if previous:
             device.events = previous.events
         state.devices[account_id] = device
-    return {"token": token, "demo_comparison": True, "multi_file": True, "app_launches": True, "security_audit": True}
+    return {"token": token, "demo_comparison": True, "multi_file": True, "app_launches": True,
+            "selected_app_launches": True, "security_audit": True}
 
 
 @router.post("/report", status_code=204, dependencies=[Depends(same_origin)])
@@ -204,6 +246,10 @@ def report(body: Report, request: Request, response: Response):
             response.headers["X-MITRE-Audit-Request"] = str(device.scan_request)
         if body.watched_files is not None:
             device.watched_files = [file.model_dump(mode="json") for file in body.watched_files]
+        if body.watched_apps is not None:
+            device.watched_apps = [
+                {**app.model_dump(exclude_none=True), "app_name": app.display_name()} for app in body.watched_apps
+            ]
         device.last_seen = monotonic()
         device.last_report_at = received.isoformat()
         seen = {event["id"] for event in device.events}
@@ -231,7 +277,7 @@ def report(body: Report, request: Request, response: Response):
             device.events.appendleft({
                 "id": event_id,
                 "kind": "app_launch",
-                "app_name": "Hesap Makinesi",
+                "app_name": launch.display_name(),
                 "bundle_id": launch.bundle_id,
                 "observed_at": launch.observed_at.isoformat(),
                 "received_at": datetime.now(timezone.utc).isoformat(),
@@ -263,6 +309,21 @@ def request_audit(request: Request, account: Account):
             raise HTTPException(409, "Güvenlik denetimini seçip Mac ajanını bağla.")
         device.scan_request = device.scan_request or uuid4()
         return {"request_id": device.scan_request}
+
+
+@router.post("/audit/logs", dependencies=SameOrigin)
+def read_audit_logs(request: Request, response: Response, account: Account):
+    state = state_for(request)
+    with state.lock:
+        device = state.devices.get(account["id"])
+        if not device or not device.audit_device_id or monotonic() - device.last_seen >= ONLINE_SECONDS:
+            raise HTTPException(409, "Güvenlik denetimini seçip Mac ajanını bağla.")
+    try:
+        logs = mac_security_logs.read_recent()
+    except mac_security_logs.LogReadError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return logs
 
 
 @router.post("/audit/ask", dependencies=SameOrigin)

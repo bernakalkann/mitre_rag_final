@@ -7,7 +7,7 @@ kaydı dosya adı ve panelin kayıt zamanı ile sınırlıdır. Kullanıcı **Ek
 analiz et** düğmesiyle ayar karşılaştırmasını veya ilgili süreç kaydını ekleyerek
 MITRE ATT&CK ve NIST CSF 2.0 araması yapabilir.
 
-Panelde **Uyarılar → Finder’dan dosya ekle** üzerinden Mac uygulamasındaki Finder
+Panelde **Dosyalar → Finder’dan dosya ekle** üzerinden Mac uygulamasındaki Finder
 seçicisi açılır. Safari uygulamayı açmak için onay isterse kabul et. Dosyalar
 Mac uygulamasındaki **Finder’dan dosya ekle** düğmesinden de
 seçilebilir. Aynı anda en fazla 20 dosya izlenebilir. İkon görünümünde dosyaya
@@ -19,12 +19,23 @@ sayıma dahil kalır.
 Mac bağlıyken yeni seçilen dosyalar ve değişiklik uyarıları açık panelde otomatik
 görünür. Finder’dan tarayıcıya dönüldüğünde panel durumu hemen kontrol eder.
 
-Mac uygulamasındaki **Hesap Makinesi açılışlarını izle** seçeneği açıkken ve Mac
-panele bağlıyken, AppKit’in açılış bildirimi üzerinden Hesap Makinesi izlenir.
-Bu özellik için dosya seçmek gerekmez. Tamamen kapatılmış Hesap Makinesi yeniden
-açıldığında **Tüm uyarılar** listesinde mavi bir **Normal** uyarısı görünür.
-Uyarı, uygulamanın adını ve açılış zamanını analist sohbetine taşır. Uygulama
-takibi yalnızca `com.apple.calculator` kimliği için çalışır.
+Mac ajanı ilk kullanımda bu Mac’te kurulu olan VS Code, ChatGPT, Mesajlar,
+Fotoğraflar, Terminal ve Sistem Ayarları’nı seçili getirir. Seçimler
+**İzlenecek uygulamaları seç** ekranından düzenlenir ve bu Mac’te saklanır.
+Ekran standart uygulama klasörlerindeki uygulamaları simgeleriyle listeler.
+Arama ile Notlar, Takvim veya başka
+bir uygulama bulunabilir. Listede görünmeyen uygulamalar **Finder’dan ekle** ile
+seçilebilir. Aynı anda en fazla 20 uygulama izlenebilir. Panele bağlandıktan
+sonra seçili bir uygulamayı tamamen kapatıp yeniden aç. Panelin sağ üstünde
+**Normal** bildirimi belirir ve olay **Uygulamalar** bölümüne eklenir. 1.10 ve
+sonraki ajan sürümlerinde seçilen uygulamalar ilk açılış olayı gelmeden de bu
+bölümde görünür. Uygulama ikonları açılış geçmişini filtreler.
+1.11 ve sonraki ajan sürümleri seçilen uygulamaların macOS simgelerini panele
+PNG olarak gönderir. Simge alınamazsa uygulama adının baş harfi gösterilir.
+Paneldeki zil dosya ve uygulama olaylarını aynı listede gösterir.
+**İncelemeyi aç**, uygulamanın adını, paket kimliğini ve açılış zamanını analist
+sohbetine taşır. Takip macOS’un AppKit açılış bildirimini gönderebildiği
+uygulamaları kapsar.
 
 Seçilen dosya bir JSON dosyasıysa ve izlenen iki izinli alanı içeriyorsa panel
 `tema` ve `audit_enabled` farklarını da gösterir. Denetim ayarı açıldığında veya

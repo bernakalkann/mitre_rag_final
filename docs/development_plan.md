@@ -11,6 +11,8 @@
 
 ## P1 · İkinci danışman görüşmesi
 
+- Mac ajanında izlenecek uygulamalar seçilir. Seçili bir uygulama açıldığında panelin sağ üstünde bildirim görünür ve olay uyarı geçmişine eklenir.
+- Güvenlik Denetimi ekranındaki günlük okuması, panelin çalıştığı eşleştirilmiş Mac’te son 15 dakika içindeki `syspolicyd` ve `com.apple.alf` kayıtlarını en yeni kayıt başta olacak şekilde listeler. Aynı Mac’te çalışan panel macOS’un yerleşik `log show` aracını salt okunur ve sabit bir filtreyle çağırır. Bu ilk adım günlük erişimini ve kayıt kapsamını doğrulamak için elle tetiklenir. Panel günlük kayıtlarını saklamaz.
 - Güvenlik olay geçmişini genişletme ve erişilebilir güvenlik günlüklerini toplama.
 - Doğal dilde doğrulanmış, salt okunur olay sorgulama.
 - Toplanabilen olayları sınırlı kurallarla ilişkilendirme.
@@ -22,4 +24,4 @@
 - Güvenlik raporu, performans ve güvenlik testleri, hata yönetimi.
 - Teknik dokümantasyon ve nihai sunum.
 
-P0 bu teslimin kapsamıdır. P1 ve P2 henüz başlatılmadı.
+P1’de Mac ajanının ikonlu uygulama seçimi, panel bildirimi ve ilk günlük okuma ekranı eklendi. 3 Aralık 2026’da gerçek Mac üzerinde Notlar ve Anımsatıcılar açılışları iki ayrı bildirim ve geçmiş kaydı olarak doğrulandı. Uygulama kaydı incelemede cihaz verisiyle gösterildi. macOS günlük okuması panelde 50 kayıt döndürdü. Günlükleri kalıcı olay geçmişine alma, doğal dilde sorgulama ve olayları kanıt haritasına bağlama geliştirilecek.

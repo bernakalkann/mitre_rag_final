@@ -2,10 +2,11 @@
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 import test_live_evidence
-from web import security_audit
+from web import mac_security_logs, security_audit
 
 
 class SecurityAuditTests(unittest.TestCase):
@@ -66,3 +67,20 @@ class SecurityAuditTests(unittest.TestCase):
         result = security_audit.retrieve_sources(control, "Sistem ayarları ile nasıl doğrularım?")
         self.assertEqual(result[0]["source_id"], "APPLE-FW-HELP")
         self.assertTrue(all(item["control"] == "firewall" for item in result))
+
+    def test_log_read_requires_paired_audit_and_distinguishes_empty_from_failure(self):
+        route = self.path + "/audit/logs"
+        with patch.object(mac_security_logs, "read_recent", return_value={"window_minutes": 15, "records": []}) as read:
+            self.assertEqual(self.client.post(route).status_code, 401)
+            self.log_in("logs@example.test")
+            self.assertEqual(self.client.post(route).status_code, 409)
+            read.assert_not_called()
+            code = self.client.post(self.path + "/code").json()["code"]
+            self.assertEqual(self.client.post(self.path + "/pair", json={"code": code, "audit_device_id": str(uuid4())})
+                             .status_code, 200)
+            response = self.client.post(route)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(response.json()["records"], [])
+            read.side_effect = mac_security_logs.LogReadError("Günlük okunamadı.")
+            self.assertEqual(self.client.post(route).status_code, 503)

@@ -3,14 +3,21 @@
 const liveDialog = byId("live-dialog");
 const liveEvents = byId("live-events");
 const liveTime = new Intl.DateTimeFormat("tr-TR", {dateStyle: "short", timeStyle: "medium"});
+const localAppIcons = new Set(["com.apple.Notes", "com.apple.reminders", "com.apple.calculator",
+  "com.apple.Terminal", "com.apple.Safari", "com.microsoft.VSCode", "com.openai.chat",
+  "com.openai.codex", "com.apple.MobileSMS", "com.apple.Photos", "com.apple.systempreferences"]);
 let liveAccountId = null;
 let liveSignature = "";
 let watchedFiles = [];
+let watchedApps = [];
+let liveOnline = false;
 let recentLiveEvents = [];
 let activeLiveFile = null;
+let activeLiveApp = null;
 let readLiveEvents = new Set();
 let livePoll = null;
 let latestChange = null;
+let toastAppId = null;
 
 function clearLiveEvidence() {
   livePoll?.abort();
@@ -18,15 +25,19 @@ function clearLiveEvidence() {
   liveAccountId = null;
   liveSignature = "";
   watchedFiles = [];
+  watchedApps = [];
+  liveOnline = false;
   recentLiveEvents = [];
   activeLiveFile = null;
+  activeLiveApp = null;
   readLiveEvents = new Set();
-  renderLiveFiles();
+  renderLiveWorkspace();
   byId("live-code").textContent = "";
   byId("live-error").textContent = "";
   byId("live-download-status").hidden = true;
   byId("add-live-files-status").textContent = "";
   showLatestLiveChange(null);
+  hideAppLaunchToast();
   updateLiveConnection("checking", "Bağlantı kontrol ediliyor…", "Mac durumu kontrol ediliyor…");
   if (liveDialog.open) liveDialog.close();
 }
@@ -87,6 +98,31 @@ function showLatestLiveChange(change) {
   updateLiveLabel(byId("live-notice-detail"), detail);
 }
 
+function hideAppLaunchToast() {
+  toastAppId = null;
+  byId("app-launch-toast").hidden = true;
+  byId("app-launch-icon").replaceChildren();
+  byId("app-launch-title").textContent = "";
+  byId("app-launch-time").textContent = "";
+}
+
+function showNewAppLaunches(events) {
+  if (!liveSignature) return;
+  const previousIds = new Set(recentLiveEvents.map(event => event.id));
+  const launches = events.filter(event => event.kind === "app_launch" && !previousIds.has(event.id));
+  if (!launches.length) return;
+  const latest = launches[0];
+  toastAppId = latest.bundle_id;
+  const app = watchedApps.find(item => item.bundle_id === toastAppId);
+  byId("app-launch-icon").replaceChildren(appIcon(latest.app_name, app?.icon_png, latest.bundle_id));
+  byId("app-launch-toast").hidden = false;
+  byId("app-launch-title").textContent = `Normal · ${latest.app_name} açıldı`;
+  byId("app-launch-time").textContent = [
+    liveTime.format(new Date(latest.observed_at ?? latest.received_at)),
+    launches.length > 1 && `${launches.length} yeni açılış kaydı`,
+  ].filter(Boolean).join(" · ");
+}
+
 function liveFileKey(change) {
   if (change.kind === "app_launch") return null;
   return change.file_id ?? `legacy:${change.filename}`;
@@ -109,19 +145,75 @@ function openLiveReview(change) {
   } catch {
     // The read state remains active for this tab.
   }
-  activeLiveFile = liveFileKey(change);
-  renderLiveFiles();
+  renderLiveWorkspace();
 }
 
-function renderLiveFiles() {
+function appIcon(name, png, bundleId) {
+  const iconFallback = () => element("span", Array.from(name)[0]?.toLocaleUpperCase("tr-TR") ?? "?", "watched-app-icon");
+  const local = localAppIcons.has(bundleId) ? `/static/downloads/app-icons/${bundleId}.png` : null;
+  if (!png && !local) return iconFallback();
+  const icon = element("img", undefined, "native-app-icon");
+  icon.alt = "";
+  let triedLocal = !png;
+  icon.addEventListener("error", () => {
+    if (local && !triedLocal) {
+      triedLocal = true;
+      icon.src = local;
+    } else {
+      icon.replaceWith(iconFallback());
+    }
+  });
+  icon.src = png ? `data:image/png;base64,${png}` : local;
+  return icon;
+}
+
+function renderDesktopIcons(container, items, activeId, onSelect) {
+  const focused = container.contains(document.activeElement) ? document.activeElement.dataset.itemKey : null;
+  container.replaceChildren(...items.map(item => {
+    const control = button(undefined, () => onSelect(item.id), "watched-file");
+    control.dataset.itemKey = item.id ?? "";
+    if (item.watching) control.dataset.watching = "true";
+    control.setAttribute("aria-pressed", String(activeId === item.id));
+    const visual = element("span", undefined, "watched-file-visual");
+    visual.setAttribute("aria-hidden", "true");
+    const badges = element("span", undefined, "alert-counts");
+    appendAlertCounts(badges, item.counts ?? {});
+    const fileIcon = item.id === null ? "watched-file-icon folder-icon" : "watched-file-icon";
+    visual.append(item.application ? appIcon(item.displayName, item.iconPNG, item.id) : element("span", undefined, fileIcon));
+    visual.append(badges);
+    const name = element("span", item.displayName, "watched-file-name");
+    name.title = item.displayName;
+    control.append(visual, name);
+    if (item.status) control.append(element("small", item.status, "muted"));
+    control.setAttribute("aria-label", [item.displayName, item.status, alertCountsLabel(item.counts ?? {})]
+      .filter(Boolean).join(" · "));
+    return control;
+  }));
+  if (focused !== null) {
+    [...container.children].find(control => control.dataset.itemKey === focused)?.focus({preventScroll: true});
+  }
+}
+
+function renderLiveWorkspace() {
+  const scope = byId("view-alerts").dataset.scope ?? "alerts";
   const files = new Map(watchedFiles.map(file => [file.id, {...file, active: true}]));
+  const apps = new Map(watchedApps.map(app => [app.bundle_id, {...app, active: true, count: 0}]));
   const countsByFile = new Map();
   const total = {review: 0, normal: 0};
+  const fileTotal = {review: 0, normal: 0};
+  const appTotal = {normal: 0};
   for (const event of recentLiveEvents) {
     const key = liveFileKey(event);
     const level = liveAlertLevel(event);
     total[level]++;
-    if (key === null) continue;
+    if (key === null) {
+      const app = apps.get(event.bundle_id) ?? {...event, active: false, count: 0};
+      app.count++;
+      apps.set(event.bundle_id, app);
+      appTotal.normal++;
+      continue;
+    }
+    fileTotal[level]++;
     if (!files.has(key)) files.set(key, {id: key, filename: event.filename, active: false});
     const counts = countsByFile.get(key) ?? {review: 0, normal: 0};
     counts[level]++;
@@ -137,51 +229,55 @@ function renderLiveFiles() {
   byId("watched-count").textContent = files.size ? `(${watchedFiles.length})` : "";
   if (activeLiveFile && !files.has(activeLiveFile)) activeLiveFile = null;
   const controls = byId("watched-files");
-  const focusedKey = controls.contains(document.activeElement) ? document.activeElement.dataset.fileKey : null;
   const nameCounts = new Map();
   const nameIndex = new Map();
   for (const {filename} of files.values()) nameCounts.set(filename, (nameCounts.get(filename) ?? 0) + 1);
-  const fileOptions = [{id: null, filename: "Tümü", displayName: "Tümü"}, ...[...files.values()].map(file => {
+  const fileOptions = [{id: null, displayName: "Tüm dosyalar", counts: fileTotal}, ...[...files.values()].map(file => {
     const position = (nameIndex.get(file.filename) ?? 0) + 1;
     nameIndex.set(file.filename, position);
-    return {...file, displayName: nameCounts.get(file.filename) > 1 ? `${file.filename} (${position})` : file.filename};
+    return {...file, displayName: nameCounts.get(file.filename) > 1 ? `${file.filename} (${position})` : file.filename,
+      counts: countsByFile.get(file.id), status: file.active ? "" : "Geçmiş"};
   })];
-  controls.replaceChildren(...fileOptions.map(file => {
-    const counts = file.id === null ? total : countsByFile.get(file.id) ?? {};
-    const control = button(undefined, () => {
-      activeLiveFile = file.id;
-      renderLiveFiles();
-    }, "watched-file");
-    control.dataset.fileKey = file.id ?? "";
-    control.setAttribute("aria-pressed", String(activeLiveFile === file.id));
-    const visual = element("span", undefined, "watched-file-visual");
-    visual.setAttribute("aria-hidden", "true");
-    const icon = element("span", undefined, file.id === null ? "watched-file-icon folder-icon" : "watched-file-icon");
-    const badges = element("span", undefined, "alert-counts");
-    appendAlertCounts(badges, counts);
-    visual.append(icon, badges);
-    const name = element("span", file.displayName, "watched-file-name");
-    name.title = file.displayName;
-    control.append(visual, name);
-    if (file.active === false) control.append(element("small", "Geçmiş", "muted"));
-    control.setAttribute("aria-label", [file.displayName, file.active === false && "Geçmiş", alertCountsLabel(counts)]
-      .filter(Boolean).join(" · "));
-    return control;
-  }));
-  if (focusedKey !== null) {
-    [...controls.children].find(control => control.dataset.fileKey === focusedKey)?.focus({preventScroll: true});
-  }
   byId("watched-empty").hidden = Boolean(files.size);
   controls.hidden = !files.size;
-  const matching = activeLiveFile ? recentLiveEvents.filter(event => liveFileKey(event) === activeLiveFile) : recentLiveEvents;
-  byId("live-event-heading").textContent = activeLiveFile
-    ? fileOptions.find(file => file.id === activeLiveFile).displayName + " uyarıları" : "Tüm uyarılar";
+  if (scope === "files") renderDesktopIcons(controls, fileOptions, activeLiveFile, id => {
+    activeLiveFile = id;
+    renderLiveWorkspace();
+  });
+  if (activeLiveApp && !apps.has(activeLiveApp)) activeLiveApp = null;
+  byId("watched-app-count").textContent = watchedApps.length ? `(${watchedApps.length})` : "";
+  byId("watched-app-empty").hidden = Boolean(watchedApps.length);
+  const appControls = byId("watched-apps");
+  appControls.hidden = !apps.size;
+  const appOptions = [{id: null, displayName: "Tüm uygulamalar", counts: appTotal}, ...[...apps.values()].map(app => ({
+    id: app.bundle_id, displayName: app.app_name, counts: {normal: app.count},
+    application: true, iconPNG: app.icon_png, watching: app.active && liveOnline,
+    status: app.active ? (liveOnline ? "İzleniyor" : "Son seçim") : "Geçmiş",
+  }))];
+  if (scope === "apps") renderDesktopIcons(appControls, appOptions, activeLiveApp, id => {
+    activeLiveApp = id;
+    renderLiveWorkspace();
+  });
+  let matching = recentLiveEvents;
+  let heading = "Tüm uyarılar";
+  let empty = "Henüz uyarı yok.";
+  if (scope === "files") {
+    matching = matching.filter(event => event.kind !== "app_launch" && (!activeLiveFile || liveFileKey(event) === activeLiveFile));
+    heading = activeLiveFile ? fileOptions.find(file => file.id === activeLiveFile).displayName + " değişiklikleri" : "Dosya değişiklikleri";
+    empty = "Henüz dosya değişikliği kaydı yok.";
+  } else if (scope === "apps") {
+    matching = matching.filter(event => event.kind === "app_launch" && (!activeLiveApp || event.bundle_id === activeLiveApp));
+    heading = activeLiveApp ? apps.get(activeLiveApp).app_name + " açılışları" : "Uygulama açılışları";
+    empty = "Henüz uygulama açılışı kaydı yok.";
+  }
+  byId("live-event-heading").textContent = heading;
+  byId("live-empty").textContent = empty;
   byId("live-empty").hidden = Boolean(matching.length);
   liveEvents.replaceChildren(...matching.map(change => {
     const entry = element("li", undefined, "live-event");
     const level = liveAlertLevel(change);
     entry.dataset.level = level;
-    const details = element("div");
+    const details = element("div", undefined, "live-event-details");
     const launch = change.kind === "app_launch";
     const name = element("strong", launch ? `${change.app_name} açıldı` : change.filename);
     const badge = alertBadge(level === "review" ? "İncele" : "Normal", level);
@@ -192,7 +288,15 @@ function renderLiveFiles() {
     details.append(name, element("p", `${description} · ${time}`, "muted"));
     const label = liveChangeSummary(change.comparison);
     if (label) details.append(element("p", label));
-    entry.append(details, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
+    const summary = element("div", undefined, "live-event-summary");
+    if (launch) {
+      const visual = element("span", undefined, "event-app-icon");
+      visual.setAttribute("aria-hidden", "true");
+      visual.append(appIcon(change.app_name, apps.get(change.bundle_id)?.icon_png, change.bundle_id));
+      summary.append(visual);
+    }
+    summary.append(details);
+    entry.append(summary, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
     return entry;
   }));
 }
@@ -224,12 +328,16 @@ async function pollLiveEvidence() {
     byId("live-unpair").disabled = !feed.paired;
     if (!feed.code_pending && !byId("live-pair").disabled) byId("live-code").textContent = "";
     const files = feed.watched_files ?? [];
-    const signature = JSON.stringify([files, feed.events.map(event => event.id)]);
+    const apps = feed.watched_apps ?? [];
+    const signature = JSON.stringify([files, apps, Boolean(feed.online), feed.events.map(event => event.id)]);
     if (signature !== liveSignature) {
-      liveSignature = signature;
       watchedFiles = files;
+      watchedApps = apps;
+      liveOnline = Boolean(feed.online);
+      showNewAppLaunches(feed.events);
+      liveSignature = signature;
       recentLiveEvents = feed.events;
-      renderLiveFiles();
+      renderLiveWorkspace();
       showLatestLiveChange(recentLiveEvents[0] ?? null);
     }
   } catch (error) {
@@ -247,16 +355,26 @@ byId("open-live").addEventListener("click", () => {
   pollLiveEvidence();
   liveDialog.showModal();
 });
+byId("app-connection").addEventListener("click", () => byId("open-live").click());
 byId("add-live-files").addEventListener("click", () => {
   byId("add-live-files-status").textContent = "Safari sorarsa Mac uygulamasını açmayı onayla. Dosya seçici açılmazsa MITRE-RAG Canlı Kanıt’ı İndirilenler’den açıp tekrar dene.";
 });
 byId("live-alert-button").addEventListener("click", () => {
-  activeLiveFile = null;
-  renderLiveFiles();
+  hideAppLaunchToast();
   openView("alerts");
   const heading = byId("live-event-heading");
   heading.focus({preventScroll: true});
   heading.scrollIntoView({block: "nearest"});
+});
+byId("app-launch-open").addEventListener("click", () => {
+  activeLiveApp = toastAppId;
+  hideAppLaunchToast();
+  openView("apps");
+  byId("live-event-heading").scrollIntoView({block: "nearest"});
+});
+byId("app-launch-dismiss").addEventListener("click", () => {
+  hideAppLaunchToast();
+  byId("live-alert-button").focus({preventScroll: true});
 });
 byId("live-notice").addEventListener("click", () => {
   if (latestChange) openLiveReview(latestChange);

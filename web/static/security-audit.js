@@ -6,6 +6,21 @@ let auditAccount = null;
 let auditRequest = null;
 let auditSignature = "";
 let auditScanSubmitting = false;
+let auditLogRequest = null;
+let auditLogResult = null;
+const logSources = {"com.apple.alf": "Güvenlik duvarı", syspolicyd: "Uygulama güvenliği"};
+
+function clearAuditLogs() {
+  auditLogRequest?.abort();
+  auditLogRequest = null;
+  auditLogResult = null;
+  byId("audit-log-load").disabled = true;
+  byId("audit-log-filters").hidden = true;
+  byId("audit-log-source").value = "";
+  byId("audit-log-search").value = "";
+  byId("audit-log-entries").replaceChildren();
+  byId("audit-log-status").textContent = "";
+}
 
 function auditTime(value) {
   return value ? new Date(value).toLocaleString("tr-TR") : "—";
@@ -18,7 +33,10 @@ function renderAudit(feed) {
   const connection = byId("audit-connection");
   const status = onlineText + (feed.scan_pending ? " · Tarama istek bekliyor" : "");
   if (connection.textContent !== status) connection.textContent = status;
+  updateLiveLabel(byId("audit-log-connection"), onlineText);
   byId("audit-scan").disabled = auditScanSubmitting || !feed.online || !feed.audit_enabled || feed.scan_pending;
+  if (!feed.audit_enabled) clearAuditLogs();
+  byId("audit-log-load").disabled = !feed.online || !feed.audit_enabled || Boolean(auditLogRequest);
   byId("audit-meta").textContent = [
     feed.device_id && `Cihaz ${feed.device_id.slice(0, 8)}`,
     `Son tarama ${auditTime(feed.last_scan)}`, `Son ajan verisi ${auditTime(feed.last_report_at)}`,
@@ -38,13 +56,14 @@ function renderAudit(feed) {
     ? `${counts.pass} geçti · ${counts.open} açık bulgu · ${counts.resolved} çözüldü · ${counts.unavailable} doğrulanamadı`
     : "Mac ajanı ilk taramayı gönderdiğinde kontroller burada görünecek.";
   const grid = byId("audit-controls");
-  const focusedControl = grid.contains(document.activeElement) ? document.activeElement.dataset.auditControl : null;
-  const expanded = new Set([...grid.querySelectorAll("details[open]")].map(item => item.dataset.checkId));
-  grid.replaceChildren(...controls.map(control => {
+  const firewall = byId("firewall-control");
+  const focusedControl = document.activeElement?.dataset.auditControl;
+  const expanded = new Set([...byId("view-audit").querySelectorAll(".audit-control details[open]")].map(item => item.dataset.checkId));
+  const cards = controls.map(control => {
     const card = element("article", undefined, "audit-control");
     card.dataset.level = control.level;
     const heading = element("header");
-    heading.append(element("h3", control.title), element("span",
+    heading.append(element("h3", control.id === "firewall" ? "Son ölçüm" : control.title), element("span",
       control.level === "review" ? `${control.label} · İncelenmeli`
         : control.level === "pass" ? `${control.label} · Geçti` : control.label, "audit-status"));
     card.append(heading);
@@ -63,23 +82,33 @@ function renderAudit(feed) {
     review.dataset.auditControl = control.id;
     card.append(evidence, review);
     return card;
-  }));
+  });
+  const firewallIndex = controls.findIndex(control => control.id === "firewall");
+  firewall.replaceChildren(...(firewallIndex >= 0 ? [cards[firewallIndex]] : []));
+  grid.replaceChildren(...cards.filter((_, index) => index !== firewallIndex));
+  byId("firewall-empty").hidden = firewallIndex >= 0;
   if (focusedControl) {
-    [...grid.querySelectorAll("[data-audit-control]")].find(item => item.dataset.auditControl === focusedControl)
+    [...byId("view-audit").querySelectorAll("[data-audit-control]")].find(item => item.dataset.auditControl === focusedControl)
       ?.focus({preventScroll: true});
   }
-  byId("audit-changes-empty").hidden = Boolean(feed.changes.length);
-  byId("audit-changes").replaceChildren(...feed.changes.map(change => {
+  const firewallChanges = feed.changes.filter(change => change.id === "firewall");
+  const otherChanges = feed.changes.filter(change => change.id !== "firewall");
+  const changeRow = change => {
     const row = element("li");
     row.append(element("strong", change.title), element("span",
       ` ${change.previous_label} → ${change.label} · ${auditTime(change.observed_at)}`));
     return row;
-  }));
+  };
+  byId("firewall-history").hidden = !firewallChanges.length;
+  byId("firewall-count").textContent = `(${firewallChanges.length})`;
+  byId("firewall-changes").replaceChildren(...firewallChanges.map(changeRow));
+  byId("audit-changes-empty").hidden = Boolean(otherChanges.length);
+  byId("audit-changes").replaceChildren(...otherChanges.map(changeRow));
 }
 
 async function refreshAudit() {
   const accountId = currentAccount?.id;
-  if (!accountId || byId("view-audit").hidden) return;
+  if (!accountId || (byId("view-audit").hidden && byId("view-logs").hidden)) return;
   if (auditAccount !== accountId) {
     auditSignature = "";
     auditRequest?.abort();
@@ -97,7 +126,9 @@ async function refreshAudit() {
   } catch {
     if (currentAccount?.id === accountId) {
       byId("audit-scan").disabled = true;
+      byId("audit-log-load").disabled = true;
       byId("audit-connection").textContent = "Denetim verisi alınamadı. Panel bağlantısı tekrar kontrol edilecek.";
+      updateLiveLabel(byId("audit-log-connection"), "Mac bağlantısı doğrulanamadı.");
     }
   } finally {
     clearTimeout(timeout);
@@ -123,6 +154,60 @@ byId("audit-scan").addEventListener("click", async () => {
   }
 });
 
+function renderAuditLogs() {
+  if (!auditLogResult) return;
+  const {records, window_minutes: minutes} = auditLogResult;
+  const source = byId("audit-log-source").value;
+  const query = byId("audit-log-search").value.trim().toLocaleLowerCase("tr-TR");
+  const visible = records.filter(record => (!source || record.source === source) &&
+    (!query || [record.message, record.category, record.level, record.source, logSources[record.source]]
+      .join(" ").toLocaleLowerCase("tr-TR").includes(query)));
+  byId("audit-log-entries").replaceChildren(...visible.map(record => {
+    const row = element("li");
+    const time = new Date(record.timestamp);
+    const seenAt = Number.isNaN(time.valueOf()) ? record.timestamp : auditTime(time);
+    const meta = [seenAt, record.category, record.level].filter(Boolean).join(" · ");
+    row.append(element("strong", logSources[record.source] ?? record.source),
+      element("span", meta, "log-meta muted"), element("p", record.message));
+    return row;
+  }));
+  byId("audit-log-filters").hidden = !records.length;
+  byId("audit-log-status").textContent = records.length
+    ? `Son ${minutes} dakika · ${visible.length} / ${records.length} kayıt`
+    : `Son ${minutes} dakikada eşleşen erişilebilir kayıt yok.`;
+}
+
+byId("audit-log-load").addEventListener("click", async event => {
+  const accountId = currentAccount?.id;
+  if (!accountId || auditLogRequest) return;
+  const load = event.currentTarget;
+  const status = byId("audit-log-status");
+  const entries = byId("audit-log-entries");
+  const request = new AbortController();
+  auditLogRequest = request;
+  auditLogResult = null;
+  byId("audit-log-filters").hidden = true;
+  load.disabled = true;
+  entries.replaceChildren();
+  status.textContent = "macOS güvenlik günlüğü okunuyor…";
+  try {
+    const result = await accountRequest("/api/live-evidence/audit/logs", {method: "POST", signal: request.signal});
+    if (auditLogRequest !== request || currentAccount?.id !== accountId) return;
+    auditLogResult = result;
+    renderAuditLogs();
+  } catch (error) {
+    if (auditLogRequest === request && currentAccount?.id === accountId) status.textContent = error.message;
+  } finally {
+    if (auditLogRequest === request) {
+      auditLogRequest = null;
+      refreshAudit();
+    }
+  }
+});
+
 document.querySelector('[data-view="audit"]').addEventListener("click", refreshAudit);
+document.querySelector('[data-view="logs"]').addEventListener("click", refreshAudit);
+byId("audit-log-source").addEventListener("change", renderAuditLogs);
+byId("audit-log-search").addEventListener("input", renderAuditLogs);
 window.addEventListener("focus", refreshAudit);
 setInterval(refreshAudit, 2000);

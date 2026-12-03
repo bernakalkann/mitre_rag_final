@@ -132,7 +132,36 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(event["kind"], "app_launch")
         self.assertEqual(event["app_name"], "Hesap Makinesi")
         self.assertEqual(event["observed_at"], "2026-11-30T11:25:00+00:00")
-        invalid = {**launch, "bundle_id": "com.apple.Safari"}
+        self.assertTrue(pair["selected_app_launches"])
+        catalog = [
+            ("com.microsoft.VSCode", "VS Code"), ("com.openai.chat", "ChatGPT"),
+            ("com.apple.MobileSMS", "Mesajlar"), ("com.apple.Photos", "Fotoğraflar"),
+            ("com.apple.Terminal", "Terminal"), ("com.apple.systempreferences", "Sistem Ayarları"),
+        ]
+        apps = [{**launch, "id": str(uuid4()), "bundle_id": bundle_id, "app_name": name}
+                for bundle_id, name in catalog]
+        watched = [{"bundle_id": app["bundle_id"], "app_name": app["app_name"]} for app in apps]
+        watched[0]["icon_png"] = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK1sAAAAASUVORK5CYII="
+        )
+        response = self.client.post(self.path + "/report", json={"watched_apps": watched}, headers=headers)
+        self.assertEqual(response.status_code, 204, response.text)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["watched_apps"], watched)
+        self.assertEqual(len(feed["events"]), 1)
+        invalid_icon = {**watched[0], "icon_png": "data:image/svg+xml,invalid"}
+        self.assertEqual(self.client.post(self.path + "/report", json={"watched_apps": [invalid_icon]}, headers=headers)
+                         .status_code, 422)
+        response = self.client.post(self.path + "/report", json={"app_launches": apps}, headers=headers)
+        self.assertEqual(response.status_code, 204, response.text)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["watched_apps"], watched)
+        events = feed["events"]
+        self.assertEqual([(item["bundle_id"], item["app_name"]) for item in events[:-1]], catalog[::-1])
+        with patch("web.server.service.review_live_event", return_value={"status": "normal"}) as review:
+            self.assertEqual(self.client.post("/api/review/live", json=events[0]).status_code, 200)
+            self.assertEqual(review.call_args.args[0]["app_name"], "Sistem Ayarları")
+        invalid = {**launch, "bundle_id": "/Applications/Safari.app"}
         self.assertEqual(self.client.post(self.path + "/report", json={"app_launches": [invalid]},
                                          headers=headers).status_code, 422)
 

@@ -128,6 +128,7 @@ byId("logout").addEventListener("click", async () => {
     await accountRequest("/api/auth/logout", {method: "POST"});
     currentAccount = null;
     clearLiveEvidence();
+    clearAuditLogs();
     savedChats = [];
     resetCase(false);
     showHistoryError("");
