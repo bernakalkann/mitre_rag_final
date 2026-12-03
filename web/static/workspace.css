@@ -222,17 +222,17 @@
 .folder-icon::before { inset: 8px 0 0; width: auto; height: auto; background: var(--file-paper); }
 .folder-icon::after { content: none; }
 .app-desktop .watched-files {
-  display: flex;
-  align-items: stretch;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 102px), 1fr));
+  max-height: clamp(245px, 42vh, 400px);
   gap: 9px;
-  overflow-x: auto;
   padding: 13px 12px 10px;
   border-radius: 0 0 9px 9px;
   background: linear-gradient(128deg, var(--raised), var(--canvas));
 }
-.app-desktop .watched-file { flex: 0 0 110px; min-height: 116px; gap: 4px; padding: 5px; border-radius: 10px; }
+#watched-app-search { flex: 1 1 145px; min-width: 0; }
+.app-desktop .watched-file { min-height: 102px; gap: 4px; padding: 5px; border-radius: 10px; }
 .app-desktop .watched-file[aria-pressed="true"] { border-color: var(--line); background: var(--active); }
-.app-desktop .watched-file-visual { width: 76px; height: 73px; }
+.app-desktop .watched-file-visual { width: 62px; height: 59px; }
 .app-desktop .watched-file-name { font-weight: 650; }
 .app-desktop .watched-file small { font-size: 11px; }
 .app-desktop .watched-file[data-watching="true"] small::before {
@@ -244,7 +244,7 @@
   border-radius: 50%;
   background: var(--accent);
 }
-.app-desktop .watched-file .native-app-icon { width: 70px; height: 70px; filter: drop-shadow(0 4px 5px #0004); }
+.app-desktop .watched-file .native-app-icon { width: 55px; height: 55px; filter: drop-shadow(0 4px 5px #0004); }
 .app-desktop .watched-file:hover .native-app-icon { transform: translateY(-2px); }
 .native-app-icon { display: block; width: 100%; height: 100%; object-fit: contain; }
 .watched-app-icon { display: grid; place-items: center; width: 45px; height: 45px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); color: var(--muted); font-size: 20px; font-weight: 650; }

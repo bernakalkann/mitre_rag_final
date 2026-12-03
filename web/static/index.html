@@ -7,12 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=uygulama-seridi-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=p1-uygulamalar-2">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=1" defer></script>
   <script src="/static/app.js?v=izleme-masasi-1" defer></script>
   <script src="/static/account.js?v=mac-gunlugu-1" defer></script>
-  <script src="/static/live-evidence.js?v=uygulama-seridi-3" defer></script>
+  <script src="/static/live-evidence.js?v=p1-uygulamalar-2" defer></script>
   <script src="/static/security-audit.js?v=izleme-masasi-1" defer></script>
 </head>
 <body>
@@ -226,10 +226,12 @@
         <section id="app-desktop" class="watched-desktop app-desktop" aria-labelledby="watched-app-title" hidden>
           <header class="watched-header">
             <h2 id="watched-app-title">İzlenen uygulamalar <span id="watched-app-count" class="muted"></span></h2>
+            <input id="watched-app-search" type="search" placeholder="Uygulama ara" aria-label="İzlenen uygulamalarda ara" hidden>
             <button type="button" id="app-connection" class="secondary">Mac ajanı bağlantısı</button>
           </header>
           <p id="watched-app-empty" class="muted desk-empty">Simgeleri ve açılışları görmek için Mac ajanını bağla. Uygulama listesini ajandaki <strong>İzlenecek uygulamaları seç</strong> ekranından düzenleyebilirsin.</p>
           <div id="watched-apps" class="watched-files" role="group" aria-label="Uygulamaya göre açılış kayıtlarını göster"></div>
+          <p id="watched-app-no-match" class="muted desk-empty" role="status" hidden>Aramayla eşleşen uygulama yok.</p>
         </section>
         <h2 id="live-event-heading" class="live-event-heading" tabindex="-1">Tüm uyarılar</h2>
         <p id="live-empty" class="muted">Henüz uyarı yok.</p>

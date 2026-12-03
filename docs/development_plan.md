@@ -11,7 +11,7 @@
 
 ## P1 · İkinci danışman görüşmesi
 
-- Mac ajanında izlenecek uygulamalar seçilir. Seçili bir uygulama açıldığında panelin sağ üstünde bildirim görünür ve olay uyarı geçmişine eklenir.
+- Mac ajanında 100 uygulamaya kadar seçim yapılabilir. Kurulu uygulamalar topluca eklenebilir. Panel, uygulamaları macOS simgeleri ve arama alanıyla gösterir. Seçili bir uygulama açıldığında bildirim görünür ve olay uyarı geçmişine eklenir.
 - Güvenlik Denetimi ekranındaki günlük okuması, panelin çalıştığı eşleştirilmiş Mac’te son 15 dakika içindeki `syspolicyd` ve `com.apple.alf` kayıtlarını en yeni kayıt başta olacak şekilde listeler. Aynı Mac’te çalışan panel macOS’un yerleşik `log show` aracını salt okunur ve sabit bir filtreyle çağırır. Bu ilk adım günlük erişimini ve kayıt kapsamını doğrulamak için elle tetiklenir. Panel günlük kayıtlarını saklamaz.
 - Güvenlik olay geçmişini genişletme ve erişilebilir güvenlik günlüklerini toplama.
 - Doğal dilde doğrulanmış, salt okunur olay sorgulama.

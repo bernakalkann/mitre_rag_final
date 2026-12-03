@@ -10,6 +10,7 @@ let liveAccountId = null;
 let liveSignature = "";
 let watchedFiles = [];
 let watchedApps = [];
+let appInventoryRevision = null;
 let liveOnline = false;
 let recentLiveEvents = [];
 let activeLiveFile = null;
@@ -26,10 +27,12 @@ function clearLiveEvidence() {
   liveSignature = "";
   watchedFiles = [];
   watchedApps = [];
+  appInventoryRevision = null;
   liveOnline = false;
   recentLiveEvents = [];
   activeLiveFile = null;
   activeLiveApp = null;
+  byId("watched-app-search").value = "";
   readLiveEvents = new Set();
   renderLiveWorkspace();
   byId("live-code").textContent = "";
@@ -168,6 +171,8 @@ function appIcon(name, png, bundleId) {
 }
 
 function renderDesktopIcons(container, items, activeId, onSelect) {
+  const scrollTop = container.scrollTop;
+  const scrollLeft = container.scrollLeft;
   const focused = container.contains(document.activeElement) ? document.activeElement.dataset.itemKey : null;
   container.replaceChildren(...items.map(item => {
     const control = button(undefined, () => onSelect(item.id), "watched-file");
@@ -192,6 +197,8 @@ function renderDesktopIcons(container, items, activeId, onSelect) {
   if (focused !== null) {
     [...container.children].find(control => control.dataset.itemKey === focused)?.focus({preventScroll: true});
   }
+  container.scrollTop = scrollTop;
+  container.scrollLeft = scrollLeft;
 }
 
 function renderLiveWorkspace() {
@@ -246,10 +253,15 @@ function renderLiveWorkspace() {
   });
   if (activeLiveApp && !apps.has(activeLiveApp)) activeLiveApp = null;
   byId("watched-app-count").textContent = watchedApps.length ? `(${watchedApps.length})` : "";
-  byId("watched-app-empty").hidden = Boolean(watchedApps.length);
+  byId("watched-app-empty").hidden = Boolean(apps.size);
+  byId("watched-app-search").hidden = !apps.size;
   const appControls = byId("watched-apps");
   appControls.hidden = !apps.size;
-  const appOptions = [{id: null, displayName: "Tüm uygulamalar", counts: appTotal}, ...[...apps.values()].map(app => ({
+  const search = byId("watched-app-search").value.trim().toLocaleLowerCase("tr-TR");
+  const visibleApps = [...apps.values()].filter(app =>
+    [app.app_name, app.bundle_id].some(value => value.toLocaleLowerCase("tr-TR").includes(search)));
+  byId("watched-app-no-match").hidden = !apps.size || Boolean(visibleApps.length);
+  const appOptions = [{id: null, displayName: "Tüm uygulamalar", counts: appTotal}, ...visibleApps.map(app => ({
     id: app.bundle_id, displayName: app.app_name, counts: {normal: app.count},
     application: true, iconPNG: app.icon_png, watching: app.active && liveOnline,
     status: app.active ? (liveOnline ? "İzleniyor" : "Son seçim") : "Geçmiş",
@@ -317,7 +329,8 @@ async function pollLiveEvidence() {
   livePoll = poll;
   const timeout = setTimeout(() => poll.abort(), 5000);
   try {
-    const feed = await accountRequest("/api/live-evidence", {cache: "no-store", signal: poll.signal});
+    const route = appInventoryRevision ? `/api/live-evidence?app_inventory=${encodeURIComponent(appInventoryRevision)}` : "/api/live-evidence";
+    const feed = await accountRequest(route, {cache: "no-store", signal: poll.signal});
     if (livePoll !== poll || currentAccount?.id !== accountId) return;
     if (feed.online) updateLiveConnection("online", "Mac bağlı");
     else if (feed.paired) updateLiveConnection("offline", "Mac bağlantısı kesildi", "Mac çevrimdışı");
@@ -328,8 +341,9 @@ async function pollLiveEvidence() {
     byId("live-unpair").disabled = !feed.paired;
     if (!feed.code_pending && !byId("live-pair").disabled) byId("live-code").textContent = "";
     const files = feed.watched_files ?? [];
-    const apps = feed.watched_apps ?? [];
-    const signature = JSON.stringify([files, apps, Boolean(feed.online), feed.events.map(event => event.id)]);
+    const apps = feed.watched_apps === null ? watchedApps : (feed.watched_apps ?? []);
+    appInventoryRevision = feed.app_inventory_revision ?? null;
+    const signature = JSON.stringify([files, appInventoryRevision ?? apps, Boolean(feed.online), feed.events.map(event => event.id)]);
     if (signature !== liveSignature) {
       watchedFiles = files;
       watchedApps = apps;
@@ -356,6 +370,10 @@ byId("open-live").addEventListener("click", () => {
   liveDialog.showModal();
 });
 byId("app-connection").addEventListener("click", () => byId("open-live").click());
+byId("watched-app-search").addEventListener("input", () => {
+  byId("watched-apps").scrollTop = 0;
+  renderLiveWorkspace();
+});
 byId("add-live-files").addEventListener("click", () => {
   byId("add-live-files-status").textContent = "Safari sorarsa Mac uygulamasını açmayı onayla. Dosya seçici açılmazsa MITRE-RAG Canlı Kanıt’ı İndirilenler’den açıp tekrar dene.";
 });

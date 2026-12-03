@@ -26,6 +26,7 @@ LOOPBACK = {"127.0.0.1", "::1"}
 PAIR_SECONDS = 300
 ONLINE_SECONDS = 12
 MAX_WATCHED_FILES = 20
+MAX_WATCHED_APPS = 100
 EVENT_LIMIT = 200
 CALCULATOR_ID = "com.apple.calculator"
 
@@ -130,7 +131,7 @@ class Report(BaseModel):
     change: Change | None = None
     changes: list[Change] = Field(default_factory=list, max_length=MAX_WATCHED_FILES)
     watched_files: list[WatchedFile] | None = Field(default=None, max_length=MAX_WATCHED_FILES)
-    watched_apps: list[WatchedApp] | None = Field(default=None, max_length=20)
+    watched_apps: list[WatchedApp] | None = Field(default=None, max_length=MAX_WATCHED_APPS)
     app_launches: list[AppLaunch] = Field(default_factory=list, max_length=EVENT_LIMIT)
     security_scan: security_audit.Scan | None = None
 
@@ -142,6 +143,7 @@ class Device:
     events: deque = field(default_factory=lambda: deque(maxlen=EVENT_LIMIT))
     watched_files: list[dict] = field(default_factory=list)
     watched_apps: list[dict] = field(default_factory=list)
+    app_inventory_revision: UUID = field(default_factory=uuid4)
     audit_device_id: str | None = None
     scan_request: UUID | None = None
     last_report_at: str | None = None
@@ -170,12 +172,13 @@ def download():
 
 
 @router.get("")
-def live_status(request: Request, response: Response, account: Account):
+def live_status(request: Request, response: Response, account: Account, app_inventory: UUID | None = None):
     response.headers["Cache-Control"] = "no-store"
     state = state_for(request)
     with state.lock:
         device = state.devices.get(account["id"])
         code = state.codes.get(account["id"])
+        apps = None if device and app_inventory == device.app_inventory_revision else device.watched_apps if device else []
         return {
             "paired": device is not None,
             "code_pending": code is not None and monotonic() < code[1],
@@ -183,7 +186,8 @@ def live_status(request: Request, response: Response, account: Account):
             "download_ready": ARCHIVE.is_file(),
             "events": list(device.events) if device else [],
             "watched_files": device.watched_files if device else [],
-            "watched_apps": device.watched_apps if device else [],
+            "watched_apps": apps,
+            "app_inventory_revision": device.app_inventory_revision if device else None,
         }
 
 
@@ -220,7 +224,7 @@ def pair(body: PairRequest, request: Request, response: Response):
             device.events = previous.events
         state.devices[account_id] = device
     return {"token": token, "demo_comparison": True, "multi_file": True, "app_launches": True,
-            "selected_app_launches": True, "security_audit": True}
+            "selected_app_launches": True, "max_watched_apps": MAX_WATCHED_APPS, "security_audit": True}
 
 
 @router.post("/report", status_code=204, dependencies=[Depends(same_origin)])
@@ -247,9 +251,12 @@ def report(body: Report, request: Request, response: Response):
         if body.watched_files is not None:
             device.watched_files = [file.model_dump(mode="json") for file in body.watched_files]
         if body.watched_apps is not None:
-            device.watched_apps = [
+            apps = [
                 {**app.model_dump(exclude_none=True), "app_name": app.display_name()} for app in body.watched_apps
             ]
+            if apps != device.watched_apps:
+                device.watched_apps = apps
+                device.app_inventory_revision = uuid4()
         device.last_seen = monotonic()
         device.last_report_at = received.isoformat()
         seen = {event["id"] for event in device.events}

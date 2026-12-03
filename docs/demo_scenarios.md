@@ -13,9 +13,9 @@ Bu Mac'te kullanılan Python yolu `$HOME/Desktop/projects/mitre-rag/.venv/bin/py
 
 ## P1 doğrulama akışı
 
-1. Panelden Mac ajanının 1.11 paketini indir ve çalıştır. **İzlenecek uygulamaları seç** ekranında Visual Studio Code ve Notlar’ı seç. VS Code zaten açıksa önce çalışmalarını kaydet ve uygulamayı kapat.
+1. Panelden Mac ajanının 1.13 paketini indir ve çalıştır. **İzlenecek uygulamaları seç → Kurulu uygulamaları ekle** ile listeyi doldur. VS Code zaten açıksa önce çalışmalarını kaydet ve uygulamayı kapat.
 2. Ajanın güvenlik denetimini etkinleştir, eşleştirme kodunu gir ve panelde **Mac bağlı** durumunu doğrula.
-3. **Uygulamalar** görünümündeki simge şeridini kontrol et. Visual Studio Code’u ve Notlar’ı tamamen kapalı durumdan sırayla aç. Bildirimde simge, uygulama adı ve saat görünmeli. **Açılış kaydını göster** düğmesi ilgili uygulamayı ve geçmişini açmalı. Sayfa yenilendiğinde eski kayıtlar yeni bildirim olarak tekrar görünmemeli.
+3. **Uygulamalar** görünümündeki simgeleri ve arama alanını kontrol et. Visual Studio Code’u ve Notlar’ı tamamen kapalı durumdan sırayla aç. Bildirimde simge, uygulama adı ve saat görünmeli. **Açılış kaydını göster** düğmesi ilgili uygulamayı ve geçmişini açmalı. Sayfa yenilendiğinde eski kayıtlar yeni bildirim olarak tekrar görünmemeli.
 4. **Günlükler → Son 15 dakikayı oku** ile macOS günlüklerini çağır. Eşleşen kayıtlarda saat, kaynak ve mesajı kontrol et. Kaynak filtresinden güvenlik duvarını veya uygulama güvenliğini seç. Erişilebilen eşleşme yoksa boş sonuç, sistem günlüğü okunamıyorsa hata mesajı gösterilir.
 
 ## P0 doğrulama akışı

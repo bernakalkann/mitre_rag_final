@@ -67,9 +67,20 @@ private struct Change: Encodable {
 }
 
 private struct WatchedApp: Identifiable {
+    static let maximumSelections = 100
     private static let defaultIDs = [
-        "com.microsoft.VSCode", "com.openai.chat", "com.openai.codex", "com.apple.MobileSMS",
-        "com.apple.Photos", "com.apple.Terminal", "com.apple.systempreferences",
+        "com.microsoft.VSCode", "com.openai.chat", "com.openai.codex", "com.apple.Terminal",
+        "com.apple.systempreferences", "com.apple.MobileSMS", "com.apple.Photos", "com.apple.Safari",
+        "com.google.Chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.google.android.studio",
+        "com.google.antigravity-ide", "com.docker.docker", "com.postmanlabs.mac", "org.jkiss.dbeaver.core.product",
+        "net.whatsapp.WhatsApp", "com.spotify.client", "com.apple.ActivityMonitor", "com.apple.Console",
+        "com.apple.DiskUtility", "com.apple.SystemProfiler", "com.apple.calculator", "com.apple.Notes",
+        "com.apple.reminders", "com.apple.iCal", "com.apple.mail", "com.apple.Maps", "com.apple.Preview",
+        "com.apple.FaceTime", "com.apple.AddressBook", "com.apple.shortcuts", "com.apple.TextEdit",
+        "com.apple.AppStore", "com.apple.QuickTimePlayerX", "com.apple.Music", "com.apple.podcasts",
+        "com.apple.iWork.Pages", "com.apple.iWork.Numbers", "com.apple.iWork.Keynote", "com.apple.freeform",
+        "com.apple.weather", "com.apple.clock", "com.apple.VoiceMemos", "com.apple.iMovieApp",
+        "com.apple.garageband10",
     ]
     private static let displayNames = [
         "com.microsoft.VSCode": "VS Code",
@@ -77,6 +88,16 @@ private struct WatchedApp: Identifiable {
         "com.apple.MobileSMS": "Mesajlar",
         "com.apple.Photos": "Fotoğraflar",
         "com.apple.systempreferences": "Sistem Ayarları",
+        "com.apple.ActivityMonitor": "Etkinlik Monitörü",
+        "com.apple.Console": "Konsol",
+        "com.apple.DiskUtility": "Disk İzlencesi",
+        "com.apple.calculator": "Hesap Makinesi",
+        "com.apple.Notes": "Notlar",
+        "com.apple.reminders": "Anımsatıcılar",
+        "com.apple.iCal": "Takvim",
+        "com.apple.Maps": "Harita",
+        "com.apple.Preview": "Önizleme",
+        "com.apple.shortcuts": "Kestirmeler",
     ]
 
     let id: String
@@ -84,7 +105,7 @@ private struct WatchedApp: Identifiable {
     let url: URL
 
     init?(_ url: URL) {
-        guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, id.utf8.count <= 255,
+        guard let bundle = Bundle(url: url.resolvingSymlinksInPath()), let id = bundle.bundleIdentifier, id.utf8.count <= 255,
               id.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]*$", options: .regularExpression) != nil,
               id != Bundle.main.bundleIdentifier,
               bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool != true,
@@ -113,7 +134,8 @@ private struct WatchedApp: Identifiable {
         let files = FileManager.default
         let directories = [files.homeDirectoryForCurrentUser.appendingPathComponent("Applications")] +
             ["/Applications", "/Applications/Utilities", "/System/Applications",
-             "/System/Applications/Utilities"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+             "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
         var seen = Set<String>()
         return directories.flatMap { directory in
             (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
@@ -127,7 +149,7 @@ private struct WatchedApp: Identifiable {
 
     @MainActor
     func icon() -> NSImage {
-        if let bundle = Bundle(url: url),
+        if let bundle = Bundle(url: url.resolvingSymlinksInPath()),
            let iconFile = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String {
             let file = iconFile as NSString
             let ext = file.pathExtension
@@ -218,6 +240,7 @@ private struct PairResponse: Decodable {
     let demoComparison: Bool?
     let multiFile: Bool?
     let selectedAppLaunches: Bool?
+    let maxWatchedApps: Int?
     let securityAudit: Bool?
 
     enum CodingKeys: String, CodingKey {
@@ -225,6 +248,7 @@ private struct PairResponse: Decodable {
         case demoComparison = "demo_comparison"
         case multiFile = "multi_file"
         case selectedAppLaunches = "selected_app_launches"
+        case maxWatchedApps = "max_watched_apps"
         case securityAudit = "security_audit"
     }
 }
@@ -257,7 +281,7 @@ private final class Watcher: ObservableObject {
         config.timeoutIntervalForResource = 5
         session = URLSession(configuration: config)
         if let savedPaths = UserDefaults.standard.stringArray(forKey: appSelectionKey) {
-            for path in savedPaths {
+            for path in savedPaths where watchedApps.count < WatchedApp.maximumSelections {
                 guard let app = WatchedApp(URL(fileURLWithPath: path)),
                       !watchedApps.contains(where: { $0.id == app.id }) else { continue }
                 watchedApps.append(app)
@@ -311,14 +335,19 @@ private final class Watcher: ObservableObject {
         picker.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         picker.prompt = "İzlemeye ekle"
         guard picker.runModal() == .OK else { return }
-        for app in picker.urls.compactMap(WatchedApp.init) {
-            addApp(app)
-        }
+        addApps(picker.urls.compactMap(WatchedApp.init))
     }
 
     func addApp(_ app: WatchedApp) {
-        guard watchedApps.count < 20, !watchedApps.contains(where: { $0.id == app.id }) else { return }
-        watchedApps.append(app)
+        addApps([app])
+    }
+
+    func addApps(_ apps: [WatchedApp]) {
+        guard !running, !pairing else { return }
+        var selected = Set(watchedApps.map(\.id))
+        let remaining = WatchedApp.maximumSelections - watchedApps.count
+        let additions = apps.filter { selected.insert($0.id).inserted }.prefix(remaining)
+        watchedApps.append(contentsOf: additions)
         saveAppSelection()
     }
 
@@ -383,9 +412,11 @@ private final class Watcher: ObservableObject {
 
     private func monitor(connection: PairResponse) async {
         let workspace = NSWorkspace.shared.notificationCenter
-        let apps = Dictionary(uniqueKeysWithValues: watchedApps.map { ($0.id, $0.name) })
+        let appLimit = max(1, min(WatchedApp.maximumSelections, connection.maxWatchedApps ?? 20))
+        let reportedApps = watchedApps.prefix(appLimit)
+        let apps = Dictionary(uniqueKeysWithValues: reportedApps.map { ($0.id, $0.name) })
         let tracksApps = !apps.isEmpty && connection.selectedAppLaunches == true
-        var appInventory: [AppLabel]? = tracksApps ? watchedApps.map { $0.reportLabel() } : []
+        var appInventory: [AppLabel]? = tracksApps ? reportedApps.map { $0.reportLabel() } : []
         let auditsMac = auditEnabled && connection.securityAudit == true
         var auditJob: Task<Void, Never>?
         var pendingScan: SecurityScan?
@@ -475,8 +506,10 @@ private final class Watcher: ObservableObject {
                                             : "Bağlı · \(unreadable) dosya şu anda okunamıyor."
             let appStatus = tracksApps ? " \(apps.count) uygulamanın açılışı izleniyor."
                 : apps.isEmpty ? "" : " Uygulama takibi için paneli güncelle."
+            let limitStatus = tracksApps && watchedApps.count > apps.count
+                ? " Kalan uygulamalar için paneli güncelle." : ""
             let auditStatus = auditsMac ? " Güvenlik denetimi etkin." : auditEnabled ? " Güvenlik denetimi için paneli güncelle." : ""
-            status = fileStatus + appStatus + auditStatus
+            status = fileStatus + appStatus + limitStatus + auditStatus
             try? await Task.sleep(for: .seconds(1))
         }
         status = "İzleme durduruldu. Devam etmek için panelden yeni kod al."
@@ -554,6 +587,14 @@ private struct AppSelectionView: View {
             TextField("Uygulama ara", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Uygulama ara")
+            HStack {
+                Button("Kurulu uygulamaları ekle") { watcher.addApps(installed) }
+                    .disabled(watcher.watchedApps.count >= WatchedApp.maximumSelections
+                              || installed.allSatisfy { app in watcher.watchedApps.contains { $0.id == app.id } })
+                Spacer()
+                Text("\(watcher.watchedApps.count) / \(WatchedApp.maximumSelections) uygulama seçildi")
+                    .foregroundStyle(.secondary)
+            }
             ScrollView {
                 if visibleApps.isEmpty {
                     Text("Uygulama bulunamadı.").foregroundStyle(.secondary)
@@ -587,15 +628,15 @@ private struct AppSelectionView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(app.name)
                         .accessibilityAddTraits(selected ? .isSelected : [])
-                        .disabled(!selected && watcher.watchedApps.count >= 20)
+                        .disabled(!selected && watcher.watchedApps.count >= WatchedApp.maximumSelections)
                     }
                 }
                 .padding(3)
             }
             HStack {
-                Text("\(watcher.watchedApps.count) / 20 uygulama seçildi").foregroundStyle(.secondary)
                 Spacer()
-                Button("Finder’dan ekle", action: watcher.chooseApps).disabled(watcher.watchedApps.count >= 20)
+                Button("Finder’dan ekle", action: watcher.chooseApps)
+                    .disabled(watcher.watchedApps.count >= WatchedApp.maximumSelections)
                 Button("Tamam") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }

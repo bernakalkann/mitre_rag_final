@@ -19,13 +19,15 @@ sayıma dahil kalır.
 Mac bağlıyken yeni seçilen dosyalar ve değişiklik uyarıları açık panelde otomatik
 görünür. Finder’dan tarayıcıya dönüldüğünde panel durumu hemen kontrol eder.
 
-Mac ajanı ilk kullanımda bu Mac’te kurulu olan VS Code, ChatGPT, Mesajlar,
-Fotoğraflar, Terminal ve Sistem Ayarları’nı seçili getirir. Seçimler
+Mac ajanı ilk kullanımda bu Mac’te kurulu olan önerilen uygulamaları seçili getirir.
+Listeye VS Code, ChatGPT, Terminal, tarayıcılar, iletişim, geliştirme ve macOS
+yardımcı araçları dahildir. Seçimler
 **İzlenecek uygulamaları seç** ekranından düzenlenir ve bu Mac’te saklanır.
 Ekran standart uygulama klasörlerindeki uygulamaları simgeleriyle listeler.
-Arama ile Notlar, Takvim veya başka
-bir uygulama bulunabilir. Listede görünmeyen uygulamalar **Finder’dan ekle** ile
-seçilebilir. Aynı anda en fazla 20 uygulama izlenebilir. Panele bağlandıktan
+**Kurulu uygulamaları ekle** bu listeden en fazla 100 uygulamaya kadar toplu seçim
+yapar. Listede görünmeyen uygulamalar **Finder’dan ekle** ile seçilebilir.
+Paneldeki **Uygulama ara** alanı izlenen uygulamaları ve açılış geçmişindeki
+uygulamaları ada veya paket kimliğine göre süzer. Panele bağlandıktan
 sonra seçili bir uygulamayı tamamen kapatıp yeniden aç. Panelin sağ üstünde
 **Normal** bildirimi belirir ve olay **Uygulamalar** bölümüne eklenir. 1.10 ve
 sonraki ajan sürümlerinde seçilen uygulamalar ilk açılış olayı gelmeden de bu

@@ -178,3 +178,33 @@ class LiveEvidenceTests(unittest.TestCase):
                 self.assertEqual(self.client.get("http://example.test" + self.path + "/download").status_code, 403)
         self.assertEqual(self.client.get(self.path).status_code, 401)
         self.assertEqual(self.client.post(self.path + "/code").status_code, 401)
+
+    def test_expanded_app_inventory_and_incremental_polling(self):
+        self.log_in("inventory@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        pair = self.client.post(self.path + "/pair", json={"code": code}).json()
+        self.assertEqual(pair["max_watched_apps"], 100)
+        headers = {"Authorization": "Bearer " + pair["token"]}
+        apps = [{"bundle_id": f"test.app.{index}", "app_name": f"Test {index}"}
+                for index in range(pair["max_watched_apps"])]
+        report_path = self.path + "/report"
+        self.assertEqual(self.client.post(report_path, json={"watched_apps": apps}, headers=headers).status_code, 204)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["watched_apps"], apps)
+        revision = feed["app_inventory_revision"]
+        self.assertEqual(self.client.post(report_path, json={"watched_apps": apps}, headers=headers).status_code, 204)
+        self.assertIsNone(self.client.get(self.path, params={"app_inventory": revision}).json()["watched_apps"])
+        launch = {**apps[-1], "id": str(uuid4()), "observed_at": "2026-12-03T11:25:00Z"}
+        self.assertEqual(self.client.post(report_path, json={"app_launches": [launch]}, headers=headers).status_code, 204)
+        current = self.client.get(self.path, params={"app_inventory": revision}).json()
+        self.assertIsNone(current["watched_apps"])
+        self.assertEqual(current["events"][0]["bundle_id"], apps[-1]["bundle_id"])
+        self.assertEqual(self.client.post(report_path, json={"watched_apps": [*apps, apps[0]]}, headers=headers)
+                         .status_code, 422)
+        self.assertEqual(self.client.post(report_path, json={"watched_apps": apps[:-1]}, headers=headers).status_code, 204)
+        updated = self.client.get(self.path, params={"app_inventory": revision}).json()
+        self.assertNotEqual(updated["app_inventory_revision"], revision)
+        self.assertEqual(updated["watched_apps"], apps[:-1])
+        self.client.delete(self.path + "/device")
+        cleared = self.client.get(self.path, params={"app_inventory": revision}).json()
+        self.assertEqual(cleared["watched_apps"], [])
