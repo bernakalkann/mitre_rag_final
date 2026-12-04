@@ -7,13 +7,14 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=p1-uygulamalar-2">
+  <link rel="stylesheet" href="/static/workspace.css?v=log-demonstration-1">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
-  <script src="/static/evidence-board.js?v=1" defer></script>
-  <script src="/static/app.js?v=izleme-masasi-1" defer></script>
+  <script src="/static/evidence-board.js?v=2" defer></script>
+  <script src="/static/app.js?v=ollama-evidence-6" defer></script>
   <script src="/static/account.js?v=mac-gunlugu-1" defer></script>
   <script src="/static/live-evidence.js?v=p1-uygulamalar-2" defer></script>
-  <script src="/static/security-audit.js?v=izleme-masasi-1" defer></script>
+  <script src="/static/security-audit.js?v=p1-gunlukler-1" defer></script>
+  <script src="/static/security-events.js?v=3" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -159,7 +160,7 @@
           <button type="button" data-view="audit" aria-controls="view-audit" aria-pressed="true"><span class="dock-icon" aria-hidden="true"></span>Güvenlik</button>
           <button type="button" data-view="files" aria-controls="view-alerts" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Dosyalar</button>
           <button type="button" data-view="apps" aria-controls="view-alerts" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Uygulamalar</button>
-          <button type="button" data-view="logs" aria-controls="view-logs" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Günlükler</button>
+          <button type="button" data-view="logs" aria-controls="view-logs" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Günlükler <span id="log-alert-badge" class="log-alert-badge" hidden></span></button>
         </div>
         <div class="review-tabs">
           <button type="button" data-view="case" aria-controls="view-case" aria-pressed="false" disabled>İnceleme</button>
@@ -200,6 +201,51 @@
           <div><h2 id="audit-log-title">macOS güvenlik günlüğü</h2><p id="audit-log-connection" class="muted">Mac bağlantısı kontrol ediliyor…</p></div>
           <button id="audit-log-load" type="button" class="secondary" disabled>Son 15 dakikayı oku</button>
         </header>
+        <p id="log-read-status" class="muted" role="status" hidden></p>
+        <form id="log-query" class="log-query">
+          <label for="log-question">Günlüklere sor</label>
+          <div class="log-query-controls">
+            <input id="log-question" required maxlength="500" placeholder="Son 15 dakikada güvenlik duvarı kayıtları var mı?">
+            <button type="submit" class="secondary">Sorgula</button>
+            <button id="log-query-reset" type="button" class="text-button" hidden>Tüm geçmişi göster</button>
+          </div>
+          <p id="log-query-status" class="muted" role="status"></p>
+        </form>
+        <section class="log-section" aria-labelledby="log-alert-title">
+          <h2 id="log-alert-title">Şüpheli olaylar</h2>
+          <p id="log-alert-status" class="muted" role="status"></p>
+          <ol id="log-alerts"></ol>
+        </section>
+        <section class="log-section" aria-labelledby="log-demo-title">
+          <h2 id="log-demo-title">Güvenlik duvarı kuralı · Demo</h2>
+          <p class="muted">Aynı kuralı örnek günlük kayıtlarıyla adım adım dene.</p>
+          <div class="log-query-controls">
+            <button id="log-demo-start" type="button" class="secondary">İlk 2 engeli dene</button>
+            <button id="log-demo-next" type="button" class="secondary" disabled>3. engeli ekle</button>
+          </div>
+          <p id="log-demo-status" class="muted" role="status"></p>
+          <ol id="log-demo-alerts"></ol>
+        </section>
+        <section id="log-map" class="log-section log-map" aria-labelledby="log-map-title" hidden>
+          <header class="audit-overview">
+            <h2 id="log-map-title" tabindex="-1">Olay kanıt haritası</h2>
+            <button id="log-map-close" type="button" class="text-button">Haritayı kapat</button>
+          </header>
+          <div class="board-tools" role="group" aria-label="Olay haritası yakınlaştırma">
+            <button id="log-board-zoom-out" type="button" aria-label="Uzaklaştır">−</button>
+            <output id="log-board-zoom">100%</output>
+            <button id="log-board-zoom-in" type="button" aria-label="Yakınlaştır">+</button>
+            <button id="log-board-fit" type="button">Sığdır</button>
+          </div>
+          <div id="log-board-viewport" class="board-viewport" tabindex="0" aria-label="Olay kanıt tuvali">
+            <div id="log-board-world" class="board-world">
+              <svg id="log-board-lines" aria-hidden="true"></svg>
+              <div id="log-board-nodes"></div>
+            </div>
+          </div>
+          <div id="log-map-evidence" class="log-map-evidence" aria-live="polite"></div>
+        </section>
+        <h2 id="log-history-title">Kayıt geçmişi</h2>
         <div class="log-filters" id="audit-log-filters" hidden>
           <label>Kaynak
             <select id="audit-log-source">

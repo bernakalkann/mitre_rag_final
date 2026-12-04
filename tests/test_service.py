@@ -87,24 +87,28 @@ class AnalysisServiceTests(unittest.TestCase):
         self.assertEqual([item["nist_id"] for item in records], ["PR.PS-04"])
         self.attack.assert_not_called()
 
-    def test_audit_review_retrieves_configuration_and_logging_sources(self):
+    def test_file_review_surfaces_ollama_failure(self):
         event = {"comparison": {"changes": [{"key": "audit_enabled", "before": True, "after": False}]}}
         review = service.review_live_event(event)
         self.assertIn("açık → kapalı", review["finding"])
         self.assertIn("uyguladıysa", review["finding"])
         self.assertEqual([source["nist_id"] for source in review["sources"]], ["PR.PS-01", "PR.PS-04"])
         with patch("mitre_final.rag.LocalOllama.answer_question", side_effect=RagError("Model yanıt vermedi")) as model:
-            result = service.answer_live_file("Olay", "Nasıl doğrularım?", [], event=event)
+            with self.assertRaisesRegex(RagError, "Model yanıt vermedi"):
+                service.answer_live_file("Olay", "Nasıl doğrularım?", [], event=event)
         self.assertIn("verification_steps", model.call_args.args[0])
-        self.assertTrue(any("günlükte ara" in step for step in result["checks"]))
-        self.assertEqual(result["origin"], "Kural ve NIST kaynakları")
 
-    def test_calculator_and_theme_reviews_do_not_invent_a_security_finding(self):
+    def test_calculator_and_theme_reviews_use_ollama_with_appropriate_sources(self):
         events = [{"kind": "app_launch", "app_name": "Hesap Makinesi"},
                   {"comparison": {"changes": [{"key": "tema", "before": "açık", "after": "koyu"}]}}]
-        with patch("mitre_final.rag.LocalOllama.answer_question") as model:
-            for event in events:
+        reply = {"summary": "Gözlenen davranış kayıtla sınırlı.", "matches": [],
+                 "additional_data_needed": ["İlgili işlem kaydı."]}
+        with patch("mitre_final.rag.LocalOllama.answer_question",
+                   return_value=(reply, {"model": "test-model"})) as model:
+            for event, nist_id in zip(events, ("DE.CM-09", "PR.PS-04"), strict=True):
                 answer = service.answer_live_file("Olay", "Bu uyarıda ne oldu?", [], event=event)
-                self.assertEqual(answer["origin"], "Olay kaydı")
-                self.assertEqual(answer["sources"], [])
-            model.assert_not_called()
+                self.assertEqual(answer["model"], "test-model")
+                self.assertEqual(model.call_args.args[3][0]["nist_id"], nist_id)
+                self.assertEqual(model.call_args.kwargs, {"live_file": True})
+            self.assertEqual(model.call_count, 2)
+        self.attack.assert_not_called()

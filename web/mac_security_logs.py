@@ -7,8 +7,11 @@ from pathlib import PurePosixPath
 
 
 WINDOW_MINUTES = 15
-RECORD_LIMIT = 50
-PREDICATE = 'process == "syspolicyd" OR subsystem == "com.apple.alf"'
+RECORD_LIMIT = 1_000
+FIREWALL_SOURCE = "com.apple.alf"
+FIREWALL_SUBSYSTEMS = (FIREWALL_SOURCE, "com.apple.ALF.ApplicationFirewall")
+PREDICATE = " OR ".join(['process == "syspolicyd"',
+                         *(f'subsystem == "{name}"' for name in FIREWALL_SUBSYSTEMS)])
 
 
 class LogReadError(RuntimeError):
@@ -35,16 +38,17 @@ def read_recent():
         process = PurePosixPath(entry.get("processImagePath") or "").name
         if process == "syspolicyd":
             source = "syspolicyd"
-        elif entry.get("subsystem") == "com.apple.alf":
-            source = "com.apple.alf"
+        elif entry.get("subsystem") in FIREWALL_SUBSYSTEMS:
+            source = FIREWALL_SOURCE
         else:
             continue
         try:
-            timestamp = datetime.fromisoformat(entry["timestamp"]).isoformat()
+            timestamp = datetime.fromisoformat(entry["timestamp"]).astimezone().isoformat()
         except (TypeError, ValueError):
             continue
         records.append({
             "timestamp": timestamp,
+            "event_id": str(entry.get("machTimestamp") or ""),
             "source": source,
             "category": entry.get("category") or "",
             "level": entry.get("messageType") or "",
@@ -52,4 +56,4 @@ def read_recent():
         })
         if len(records) == RECORD_LIMIT:
             break
-    return {"window_minutes": WINDOW_MINUTES, "records": records}
+    return {"window_minutes": WINDOW_MINUTES, "records": records, "truncated": len(records) >= RECORD_LIMIT}

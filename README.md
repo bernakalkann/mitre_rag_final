@@ -101,11 +101,12 @@ Bu plan, dönem takvimindeki çalışmaları tamamlayan üç geliştirme aşamas
 - Panel cihazın önceki ve güncel ölçümlerini saklar. Kural bir bulgu açtığında kullanıcı ilgili ölçümü görebilir. RAG, seçilen bulgu için Apple belgelerinden ilgili bölümleri getirir ve yerel model bu kanıta dayalı açıklama üretir.
 - **Canlı gösterim:** Açık bulguyu seç, kaynaklı açıklamayı incele, ilgili ayarı Mac üzerinde güvenli duruma getir ve yeniden tara. Aynı bulgunun **Çözüldü** durumuna geçtiği kullanıcı testinde doğrulandı.
 
-### 2. hafta · P1 · Olay geçmişi ve doğal dilde sorgulama (planlandı)
+### 2. hafta · P1 · Olay geçmişi ve doğal dilde sorgulama (tamamlandı)
 
-- Mac üzerinde okunabilen güvenlik günlüğü kayıtlarını belirle. Erişilebilen olayları zaman, cihaz ve kaynak bilgileriyle geçmişe ekle.
-- “Bu cihazda bugün hangi güvenlik ayarları değişti?” gibi soruları izin verilen zaman ve cihaz filtreleriyle salt okunur sorgulara dönüştür. Her yanıttan dayanak kaydına ulaşılabilsin.
-- Sınırlı kurallarla ilişkili olayları kanıt haritasında bir araya getir. **Hafta sonu gösterimi:** Aynı cihazdaki iki değişikliği sorgula, zaman sırasını gör ve her sonuçtan kaynak kaydını aç.
+- Mac ajanı seçili uygulamaların açılışını izler. Panel uygulamaları macOS simgeleriyle gösterir ve geçmişe açılış bildirimi ekler.
+- **Günlükler** macOS güvenlik kayıtlarını toplar, cihaz ve hesap bazında saklar, zaman ve kaynak filtreleriyle salt okunur doğal dil sorgularını destekler.
+- Aynı cihazda tekrarlanan güvenlik duvarı engelleri veya uygulama değerlendirmesi retleri şüpheli olay olarak gösterilir. Kanıt haritası uyarıyı ilgili kayıtlara bağlar. Analist Sohbeti, seçili olay ve kaynaklar üzerinden yerel Ollama ile inceleme yapar.
+- **Canlı doğrulama:** Gerçek macOS güvenlik duvarı kayıtlarıyla uyarı üretildi, dayanak kayıtları gösterildi ve olay Ollama ile incelendi.
 
 ### 3. hafta · P2 · RAG katkısının ölçümü ve teslim (planlandı)
 

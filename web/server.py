@@ -1,4 +1,5 @@
 """Serve the local, build-free MITRE-RAG interface."""
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -7,12 +8,21 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
 from mitre_final import rag, service
-from web import accounts, live_evidence, security_audit
+from web import accounts, live_evidence, security_audit, security_events
 
 STATIC = Path(__file__).resolve().parent / "static"
+LOG_POLL_SECONDS = 30
+
+async def collect_security_logs(app, stop):
+    while not stop.is_set():
+        await run_in_threadpool(live_evidence.collect_logs, app.state.live_evidence, app.state.account_store)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=LOG_POLL_SECONDS)
+        except TimeoutError:
+            continue
 
 
 @asynccontextmanager
@@ -21,8 +31,15 @@ async def lifespan(app):
     app.state.live_evidence = live_evidence.LiveEvidence()
     await run_in_threadpool(app.state.account_store.initialize)
     await run_in_threadpool(security_audit.initialize, app.state.account_store)
+    await run_in_threadpool(security_events.initialize, app.state.account_store)
     app.state.warmed = await run_in_threadpool(service.warm_up)
-    yield
+    stop = asyncio.Event()
+    collector = asyncio.create_task(collect_security_logs(app, stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await collector
 
 
 app = FastAPI(title="MITRE-RAG", lifespan=lifespan)
@@ -38,15 +55,10 @@ class AnalysisRequest(BaseModel):
     attack_method: Literal["semantic", "bm25", "hybrid"] = "semantic"
 
 
-class ConversationTurn(BaseModel):
-    question: str = Field(min_length=1, max_length=500)
-    answer: str = Field(min_length=1, max_length=800)
-
-
 class QuestionRequest(BaseModel):
     incident: str = Field(min_length=1, max_length=4000)
     question: str = Field(min_length=1, max_length=500)
-    history: list[ConversationTurn] = Field(default_factory=list, max_length=3)
+    history: list[live_evidence.ConversationTurn] = Field(default_factory=list, max_length=3)
     method: Literal["semantic", "bm25", "hybrid"] = "semantic"
     k: int = Field(default=service.DEFAULT_K, strict=True, ge=1, le=10)
 
@@ -70,6 +82,7 @@ class LiveComparison(BaseModel):
 class LiveFileEvent(live_evidence.FileLabel):
     kind: Literal["file_change"] = "file_change"
     comparison: LiveComparison | None = None
+    received_at: AwareDatetime | None = None
 
 
 class LiveAppEvent(live_evidence.AppLaunch):

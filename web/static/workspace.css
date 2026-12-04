@@ -288,8 +288,8 @@
 .board-viewport:focus-visible { outline-offset: -3px; }
 .board-viewport.board-dragging, .board-viewport.board-dragging .board-node-head { cursor: grabbing; }
 .board-world { position: absolute; inset: 0; pointer-events: none; transform-origin: top left; }
-#board-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-#board-lines path { fill: none; stroke: var(--board-edge); stroke-width: 1.7; opacity: .82; }
+.board-world svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.board-world svg path { fill: none; stroke: var(--board-edge); stroke-width: 1.7; opacity: .82; }
 .board-node {
   position: absolute;
   top: 0;
@@ -589,3 +589,18 @@ button.board-node-content:hover, button.board-node-content[aria-pressed="true"] 
 .audit-changes { padding-inline-start: 20px; font-size: 12px; }
 .audit-changes li { padding-block: 3px; }
 .model-citations li:has(blockquote) { display: grid; justify-items: start; gap: 4px; }
+
+.log-query, .log-section { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.log-query > label { display: block; margin-bottom: 6px; font-weight: 600; }
+.log-query-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.log-query-controls input { flex: 1 1 220px; min-width: 0; }
+.log-query [role="status"], .log-section [role="status"] { margin: 6px 0 0; }
+.log-query [role="status"]:empty, .log-map-evidence:empty { display: none; }
+.audit-log .log-alert { border-inline-start: 3px solid var(--danger, #9e342f); }
+.log-alert button { margin-top: 8px; }
+.log-alert-badge { border-radius: 12px; padding: 0 6px; background: #a12f27; color: white; font-size: 11px; }
+.log-map { position: relative; }
+.log-map .board-tools { position: static; margin: 8px 0; }
+.log-map .board-viewport { position: relative; inset: auto; width: 100%; height: clamp(240px, 42vh, 390px); }
+.log-map-evidence { padding: 8px; overflow-wrap: anywhere; }
+.log-map-evidence a { display: block; }

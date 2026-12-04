@@ -6,22 +6,6 @@ let auditAccount = null;
 let auditRequest = null;
 let auditSignature = "";
 let auditScanSubmitting = false;
-let auditLogRequest = null;
-let auditLogResult = null;
-const logSources = {"com.apple.alf": "Güvenlik duvarı", syspolicyd: "Uygulama güvenliği"};
-
-function clearAuditLogs() {
-  auditLogRequest?.abort();
-  auditLogRequest = null;
-  auditLogResult = null;
-  byId("audit-log-load").disabled = true;
-  byId("audit-log-filters").hidden = true;
-  byId("audit-log-source").value = "";
-  byId("audit-log-search").value = "";
-  byId("audit-log-entries").replaceChildren();
-  byId("audit-log-status").textContent = "";
-}
-
 function auditTime(value) {
   return value ? new Date(value).toLocaleString("tr-TR") : "—";
 }
@@ -33,10 +17,7 @@ function renderAudit(feed) {
   const connection = byId("audit-connection");
   const status = onlineText + (feed.scan_pending ? " · Tarama istek bekliyor" : "");
   if (connection.textContent !== status) connection.textContent = status;
-  updateLiveLabel(byId("audit-log-connection"), onlineText);
   byId("audit-scan").disabled = auditScanSubmitting || !feed.online || !feed.audit_enabled || feed.scan_pending;
-  if (!feed.audit_enabled) clearAuditLogs();
-  byId("audit-log-load").disabled = !feed.online || !feed.audit_enabled || Boolean(auditLogRequest);
   byId("audit-meta").textContent = [
     feed.device_id && `Cihaz ${feed.device_id.slice(0, 8)}`,
     `Son tarama ${auditTime(feed.last_scan)}`, `Son ajan verisi ${auditTime(feed.last_report_at)}`,
@@ -108,7 +89,7 @@ function renderAudit(feed) {
 
 async function refreshAudit() {
   const accountId = currentAccount?.id;
-  if (!accountId || (byId("view-audit").hidden && byId("view-logs").hidden)) return;
+  if (!accountId || byId("view-audit").hidden) return;
   if (auditAccount !== accountId) {
     auditSignature = "";
     auditRequest?.abort();
@@ -126,9 +107,7 @@ async function refreshAudit() {
   } catch {
     if (currentAccount?.id === accountId) {
       byId("audit-scan").disabled = true;
-      byId("audit-log-load").disabled = true;
       byId("audit-connection").textContent = "Denetim verisi alınamadı. Panel bağlantısı tekrar kontrol edilecek.";
-      updateLiveLabel(byId("audit-log-connection"), "Mac bağlantısı doğrulanamadı.");
     }
   } finally {
     clearTimeout(timeout);
@@ -154,60 +133,6 @@ byId("audit-scan").addEventListener("click", async () => {
   }
 });
 
-function renderAuditLogs() {
-  if (!auditLogResult) return;
-  const {records, window_minutes: minutes} = auditLogResult;
-  const source = byId("audit-log-source").value;
-  const query = byId("audit-log-search").value.trim().toLocaleLowerCase("tr-TR");
-  const visible = records.filter(record => (!source || record.source === source) &&
-    (!query || [record.message, record.category, record.level, record.source, logSources[record.source]]
-      .join(" ").toLocaleLowerCase("tr-TR").includes(query)));
-  byId("audit-log-entries").replaceChildren(...visible.map(record => {
-    const row = element("li");
-    const time = new Date(record.timestamp);
-    const seenAt = Number.isNaN(time.valueOf()) ? record.timestamp : auditTime(time);
-    const meta = [seenAt, record.category, record.level].filter(Boolean).join(" · ");
-    row.append(element("strong", logSources[record.source] ?? record.source),
-      element("span", meta, "log-meta muted"), element("p", record.message));
-    return row;
-  }));
-  byId("audit-log-filters").hidden = !records.length;
-  byId("audit-log-status").textContent = records.length
-    ? `Son ${minutes} dakika · ${visible.length} / ${records.length} kayıt`
-    : `Son ${minutes} dakikada eşleşen erişilebilir kayıt yok.`;
-}
-
-byId("audit-log-load").addEventListener("click", async event => {
-  const accountId = currentAccount?.id;
-  if (!accountId || auditLogRequest) return;
-  const load = event.currentTarget;
-  const status = byId("audit-log-status");
-  const entries = byId("audit-log-entries");
-  const request = new AbortController();
-  auditLogRequest = request;
-  auditLogResult = null;
-  byId("audit-log-filters").hidden = true;
-  load.disabled = true;
-  entries.replaceChildren();
-  status.textContent = "macOS güvenlik günlüğü okunuyor…";
-  try {
-    const result = await accountRequest("/api/live-evidence/audit/logs", {method: "POST", signal: request.signal});
-    if (auditLogRequest !== request || currentAccount?.id !== accountId) return;
-    auditLogResult = result;
-    renderAuditLogs();
-  } catch (error) {
-    if (auditLogRequest === request && currentAccount?.id === accountId) status.textContent = error.message;
-  } finally {
-    if (auditLogRequest === request) {
-      auditLogRequest = null;
-      refreshAudit();
-    }
-  }
-});
-
 document.querySelector('[data-view="audit"]').addEventListener("click", refreshAudit);
-document.querySelector('[data-view="logs"]').addEventListener("click", refreshAudit);
-byId("audit-log-source").addEventListener("change", renderAuditLogs);
-byId("audit-log-search").addEventListener("input", renderAuditLogs);
 window.addEventListener("focus", refreshAudit);
 setInterval(refreshAudit, 2000);

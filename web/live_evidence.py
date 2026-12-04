@@ -4,9 +4,11 @@ from collections import deque
 from base64 import b64decode
 from binascii import Error as Base64Error
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import logging
 import secrets
+import sqlite3
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -18,7 +20,7 @@ from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from web.accounts import Account, SameOrigin, same_origin
-from web import mac_security_logs, security_audit
+from web import mac_security_logs, security_audit, security_events
 from mitre_final import rag
 
 ARCHIVE = Path(__file__).resolve().parent / "static" / "downloads" / "MITRE-RAG-Canli-Kanit-Mac.zip"
@@ -29,6 +31,7 @@ MAX_WATCHED_FILES = 20
 MAX_WATCHED_APPS = 100
 EVENT_LIMIT = 200
 CALCULATOR_ID = "com.apple.calculator"
+log = logging.getLogger(__name__)
 
 
 def local_only(request: Request):
@@ -147,11 +150,15 @@ class Device:
     audit_device_id: str | None = None
     scan_request: UUID | None = None
     last_report_at: str | None = None
+    log_checked_at: str | None = None
+    log_error: str | None = None
+    log_truncated: bool = False
 
 
 class LiveEvidence:
     def __init__(self):
         self.lock = Lock()
+        self.log_lock = Lock()
         self.codes = {}
         self.devices = {}
 
@@ -321,16 +328,130 @@ def request_audit(request: Request, account: Account):
 @router.post("/audit/logs", dependencies=SameOrigin)
 def read_audit_logs(request: Request, response: Response, account: Account):
     state = state_for(request)
+    owner = account["id"]
+    with state.lock:
+        device = state.devices.get(owner)
+        if not can_collect_logs(device):
+            raise HTTPException(409, "Güvenlik denetimini seçip Mac ajanını bağla.")
+    error = collect_logs(state, request.app.state.account_store, owner)
+    if error:
+        raise HTTPException(503, error)
+    response.headers["Cache-Control"] = "no-store"
+    return {"window_minutes": mac_security_logs.WINDOW_MINUTES,
+            **security_events.history(request.app.state.account_store, owner, datetime.now(timezone.utc),
+                                      minutes=mac_security_logs.WINDOW_MINUTES)}
+
+
+def can_collect_logs(device):
+    return bool(device and device.audit_device_id and monotonic() - device.last_seen < ONLINE_SECONDS)
+
+
+def collect_logs(state, store, owner=None):
+    """Use one bounded OS read for all currently eligible accounts."""
+    if not state.log_lock.acquire(blocking=False):
+        return "Günlükler şu anda toplanıyor. Birkaç saniye sonra tekrar dene."
+    try:
+        with state.lock:
+            targets = [(key, device) for key, device in state.devices.items()
+                       if (owner is None or key == owner) and can_collect_logs(device)]
+        if not targets:
+            return "Güvenlik denetimini seçip Mac ajanını bağla." if owner else None
+        try:
+            result = mac_security_logs.read_recent()
+        except mac_security_logs.LogReadError as exc:
+            result = None
+            failure = str(exc)
+        else:
+            failure = None
+        now = datetime.now(timezone.utc)
+        with state.lock:
+            for key, device in targets:
+                if state.devices.get(key) is not device or not can_collect_logs(device):
+                    continue
+                if result is not None:
+                    try:
+                        security_events.save_records(store, key, device.audit_device_id, result["records"], now)
+                    except (KeyError, ValueError, sqlite3.Error):
+                        log.exception("Security log history could not be saved")
+                        failure = "Güvenlik günlükleri kaydedilemedi. Toplama tekrar denenecek."
+                    else:
+                        device.log_checked_at = now.isoformat()
+                        device.log_truncated = bool(result.get("truncated"))
+                        device.log_error = None
+                        continue
+                device.log_error = failure
+        return failure
+    finally:
+        state.log_lock.release()
+
+
+@router.get("/audit/logs")
+def saved_audit_logs(request: Request, response: Response, account: Account):
+    state = state_for(request)
     with state.lock:
         device = state.devices.get(account["id"])
-        if not device or not device.audit_device_id or monotonic() - device.last_seen >= ONLINE_SECONDS:
-            raise HTTPException(409, "Güvenlik denetimini seçip Mac ajanını bağla.")
-    try:
-        logs = mac_security_logs.read_recent()
-    except mac_security_logs.LogReadError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        collection = {"active": can_collect_logs(device), "last_read": device.log_checked_at if device else None,
+                      "error": device.log_error if device else None, "truncated": bool(device and device.log_truncated)}
     response.headers["Cache-Control"] = "no-store"
-    return logs
+    return {"collection": collection,
+            **security_events.history(request.app.state.account_store, account["id"], datetime.now(timezone.utc))}
+
+
+class LogQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+
+
+class ConversationTurn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=800)
+
+
+class LogReviewQuestion(LogQuestion):
+    alert_id: str = Field(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)
+    device_id: UUID | Literal["demo-mac"]
+    demo_at: AwareDatetime | None = None
+    history: list[ConversationTurn] = Field(default_factory=list, max_length=3)
+
+
+@router.post("/audit/logs/demo", dependencies=SameOrigin)
+def test_firewall_rule(response: Response, account: Account):
+    response.headers["Cache-Control"] = "no-store"
+    return security_events.firewall_demo(datetime.now(timezone.utc))
+
+
+@router.post("/audit/logs/ask", dependencies=SameOrigin)
+def ask_log_alert(body: LogReviewQuestion, request: Request, response: Response, account: Account):
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Bir inceleme sorusu yaz.")
+    if body.device_id == "demo-mac":
+        if body.demo_at is None or not 2000 <= body.demo_at.year <= 2100:
+            raise HTTPException(422, "Demo uyarısının zamanı geçersiz.")
+        # The third demo record is one minute before the demo was generated.
+        demo = security_events.firewall_demo(body.demo_at + timedelta(minutes=1))["stages"][-1]
+        alert = next((item for item in demo["alerts"] if item["id"] == body.alert_id), None)
+    else:
+        alert = security_events.load_alert(request.app.state.account_store, account["id"],
+                                           str(body.device_id), body.alert_id)
+    if alert is None:
+        raise HTTPException(404, "Bu hesaba ait günlük uyarısı bulunamadı. Günlükler ekranından güncel kaydı aç.")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return security_audit.answer_log_review(alert, question, [turn.model_dump() for turn in body.history])
+    except rag.RagError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/audit/logs/query", dependencies=SameOrigin)
+def query_audit_logs(body: LogQuestion, request: Request, response: Response, account: Account):
+    try:
+        minutes, source, alerts_only = security_events.query_filters(body.question)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {"minutes": minutes, "source": source, "alerts_only": alerts_only,
+            **security_events.history(request.app.state.account_store, account["id"], datetime.now(timezone.utc),
+                                      minutes=minutes, source=source, alerts_only=alerts_only)}
 
 
 @router.post("/audit/ask", dependencies=SameOrigin)

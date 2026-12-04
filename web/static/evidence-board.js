@@ -1,12 +1,12 @@
 "use strict";
 
 class EvidenceBoard {
-  constructor() {
-    this.viewport = document.getElementById("board-viewport");
-    this.world = document.getElementById("board-world");
-    this.layer = document.getElementById("board-nodes");
-    this.lines = document.getElementById("board-lines");
-    this.scaleLabel = document.getElementById("board-zoom");
+  constructor(prefix = "board") {
+    this.viewport = document.getElementById(`${prefix}-viewport`);
+    this.world = document.getElementById(`${prefix}-world`);
+    this.layer = document.getElementById(`${prefix}-nodes`);
+    this.lines = document.getElementById(`${prefix}-lines`);
+    this.scaleLabel = document.getElementById(`${prefix}-zoom`);
     this.nodes = new Map();
     this.edges = [];
     this.zoom = 1;
@@ -15,9 +15,9 @@ class EvidenceBoard {
     this.key = null;
     this.drag = null;
 
-    const zoomIn = document.getElementById("board-zoom-in");
-    const zoomOut = document.getElementById("board-zoom-out");
-    const fit = document.getElementById("board-fit");
+    const zoomIn = document.getElementById(`${prefix}-zoom-in`);
+    const zoomOut = document.getElementById(`${prefix}-zoom-out`);
+    const fit = document.getElementById(`${prefix}-fit`);
     zoomIn.onclick = () => this.zoomBy(1.2);
     zoomOut.onclick = () => this.zoomBy(1 / 1.2);
     fit.onclick = () => this.fit();

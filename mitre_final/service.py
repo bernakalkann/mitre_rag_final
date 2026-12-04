@@ -30,9 +30,11 @@ _MODEL_LOCK = Lock()
 os.environ.setdefault("HF_HOME", str(ROOT / "data/model_cache"))
 
 
-def generate_audit_answer(control, question, sources, prompt):
+def generate_evidence_answer(observation, question, sources, prompt, history=()):
     with _MODEL_LOCK:
-        return rag.LocalOllama().generate_from_sources({"observation": control, "question": question}, sources, prompt)
+        return rag.LocalOllama().generate_from_sources(
+            {"observation": observation, "question": question, "conversation": list(history)}, sources, prompt,
+        )
 
 
 def read_attack_manifest(index_dir=INDEX_DIR):
@@ -109,7 +111,7 @@ def answer_question(incident, question, history, method="semantic", k=DEFAULT_K)
     return _generate_followup(incident, question, history, sources)
 
 
-def _live_nist_sources(*ids):
+def live_nist_sources(*ids):
     try:
         catalog = json.loads(nist.CATALOG_PATH.read_bytes())
         records = {record["id"]: record for record in catalog["outcomes"]}
@@ -149,34 +151,21 @@ def review_live_event(event):
         "additional_data_needed": ["Uygulamanın ayarı yüklediğini gösteren kayıt",
                                    "Değişiklikten sonraki bir işleme ait uygulama günlüğü",
                                    "ATT&CK değerlendirmesi için değişikliği yapan süreç ve işlem bağlamı"],
-        "sources": _live_nist_sources("PR.PS-01", "PR.PS-04"),
+        "sources": live_nist_sources("PR.PS-01", "PR.PS-04"),
     }
 
 
 def answer_live_file(incident, question, history, *, event=None):
     if event is None:
-        return _generate_followup(incident, question, history, _live_nist_sources("PR.PS-04"), live_file=True)
+        return _generate_followup(incident, question, history, live_nist_sources("PR.PS-04"), live_file=True)
 
     review = review_live_event(event)
-    sources = review["sources"]
-    if sources:
-        context = json.dumps({"observation": event, "finding": review["finding"],
-                              "verification_steps": review["checks"],
-                              "missing_evidence": review["additional_data_needed"]}, ensure_ascii=False)
-        try:
-            answer = _generate_followup(context, question, history, sources, live_file=True)
-            if answer["sources"]:
-                return {**answer, "checks": review["checks"]}
-        except rag.RagError:
-            pass
-
-    explanation = {"PR.PS-01": "Ayar değişikliğini onaylı yapılandırma kaydıyla karşılaştır.",
-                   "PR.PS-04": "Denetim kayıtlarının üretilip izlemeye sunulduğunu doğrula."}
-    return {"text": review["finding"], "checks": review["checks"],
-            "sources": [{**source, "evidence_quote": source["excerpt"],
-                         "explanation": explanation[source["nist_id"]]} for source in sources],
-            "additional_data_needed": review["additional_data_needed"],
-            "origin": "Kural ve NIST kaynakları" if sources else "Olay kaydı"}
+    default_scope = "DE.CM-09" if event.get("kind") == "app_launch" else "PR.PS-04"
+    sources = review["sources"] or live_nist_sources(default_scope)
+    context = json.dumps({"observation": event, "finding": review["finding"],
+                          "verification_steps": review["checks"],
+                          "missing_evidence": review["additional_data_needed"]}, ensure_ascii=False)
+    return {**_generate_followup(context, question, history, sources, live_file=True), "checks": review["checks"]}
 
 
 def _generate_followup(incident, question, history, sources, *, live_file=False):

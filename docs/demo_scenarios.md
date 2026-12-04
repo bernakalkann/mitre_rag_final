@@ -16,7 +16,9 @@ Bu Mac'te kullanılan Python yolu `$HOME/Desktop/projects/mitre-rag/.venv/bin/py
 1. Panelden Mac ajanının 1.13 paketini indir ve çalıştır. **İzlenecek uygulamaları seç → Kurulu uygulamaları ekle** ile listeyi doldur. VS Code zaten açıksa önce çalışmalarını kaydet ve uygulamayı kapat.
 2. Ajanın güvenlik denetimini etkinleştir, eşleştirme kodunu gir ve panelde **Mac bağlı** durumunu doğrula.
 3. **Uygulamalar** görünümündeki simgeleri ve arama alanını kontrol et. Visual Studio Code’u ve Notlar’ı tamamen kapalı durumdan sırayla aç. Bildirimde simge, uygulama adı ve saat görünmeli. **Açılış kaydını göster** düğmesi ilgili uygulamayı ve geçmişini açmalı. Sayfa yenilendiğinde eski kayıtlar yeni bildirim olarak tekrar görünmemeli.
-4. **Günlükler → Son 15 dakikayı oku** ile macOS günlüklerini çağır. Eşleşen kayıtlarda saat, kaynak ve mesajı kontrol et. Kaynak filtresinden güvenlik duvarını veya uygulama güvenliğini seç. Erişilebilen eşleşme yoksa boş sonuç, sistem günlüğü okunamıyorsa hata mesajı gösterilir.
+4. **Günlükler** ekranında son otomatik okuma saatini ve kayıt geçmişini kontrol et. **Son 15 dakikayı oku** ile elle yenileyebilirsin.
+5. **Günlüklere sor** alanına “Son 15 dakikada güvenlik duvarı kayıtları var mı?” yaz. Sonuçtaki kaynak, süre ve kayıt sayısını kontrol et. Aynı hesabı yeniden açtığında kayıt geçmişi erişilebilir kalır.
+6. **Şüpheli olaylar** listesinde bir eşleşme varsa **Kanıt haritasını aç** ile gerekçeyi, üç macOS kaydını ve Apple kaynağını göster. Uyarı yoksa arayüz bunu açıkça gösterir. Canlı kayıtların eşleşmesini beklemeden kuralı kontrol etmek için `python -m unittest discover -s tests -p 'test_security_events.py' -v` çalıştır. Bu testler örnek kayıt kullanır.
 
 ## P0 doğrulama akışı
 

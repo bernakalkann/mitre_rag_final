@@ -73,8 +73,27 @@ değerleri de gönderilir. Dosyanın tam içeriği, özeti ve yolu Mac uygulamas
 Ayar dosyasının değiştiği gözlemlenebilir. Değişikliği yapan kullanıcı veya süreç
 hakkında çıkarım yapmak için başka kanıt gerekir.
 
-Bir hesap bir Mac uygulamasını eşleştirebilir. Son 200 uyarı sunucunun belleğinde
+Bir hesap bir Mac uygulamasını eşleştirebilir. Son 200 dosya ve uygulama uyarısı sunucunun belleğinde
 tutulur. **Bağlantıyı kaldır** bu uyarıları temizler ve cihaz belirtecini iptal eder.
 Sunucu yeniden başlatıldığında eşleştirme tekrarlanır. Asistana gönderilen uyarı
 mevcut sohbet kaydının parçası olarak saklanabilir. Tarama aralığı içinde değişip
 eski içeriğine dönen kısa değişiklikler kaçırılabilir.
+
+## Güvenlik günlükleri ve şüpheli olaylar
+
+Mac ajanı bağlı ve güvenlik denetimi etkin olduğu sürece panel, macOS’un yerleşik
+`log show` komutunu 30 saniyede bir sabit filtreyle çalıştırır. **Günlükler**
+ekranında son okuma zamanı, kayıt geçmişi ve şüpheli olaylar görünür. Geçmiş
+yerel SQLite veritabanında hesap ve cihaz kimliğiyle saklanır. 30 günlük süre
+ve hesap başına 20.000 kayıt sınırı toplama sırasında uygulanır.
+
+**Günlüklere sor** zaman aralığı, kaynak ve şüpheli olay filtrelerini destekler.
+“Son 2 saatte Gatekeeper uyarısı var mı?” sorusu kayıtlı olayları sorgular.
+Bir uyarının **Kanıt haritasını aç** düğmesi, kuralı tetikleyen üç kayıtla
+ilgili resmi Apple dokümanını gösterir. Uygulama açılışları kendi izleme
+geçmişinde **Normal** olarak görünür.
+
+**Sohbette incele**, seçilen günlük uyarısını Analist Sohbeti'ne taşır. Burada
+gönderilen sorular uyarı kayıtları, ilgili Apple dokümanı ve NIST CSF izleme
+başlığıyla birlikte yerel Ollama'ya gider. Dosya değişikliği, uygulama açılışı
+ve güvenlik denetimi hakkındaki sohbet sorularını da Ollama yanıtlar.
