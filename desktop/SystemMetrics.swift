@@ -23,6 +23,44 @@ struct NetworkSpikeEvent: Encodable, Identifiable {
     }
 }
 
+struct SystemTelemetryPayload: Encodable {
+    let sampledAt: Date
+    let memoryUsedBytes: UInt64?
+    let memoryTotalBytes: UInt64
+    let memoryPercent: Double?
+    let cpuPercent: Double?
+    let diskAvailableBytes: Int64?
+    let diskTotalBytes: Int64?
+    let diskUsedPercent: Double?
+    let networkRxBps: Int64
+    let networkTxBps: Int64
+    let networkBaselineRxBps: Int64
+    let networkBaselineTxBps: Int64
+    let networkInterface: String
+    let activeSpikeDirection: String?
+    let thermalLabel: String
+    let uptimeLabel: String
+
+    enum CodingKeys: String, CodingKey {
+        case sampledAt = "sampled_at"
+        case memoryUsedBytes = "memory_used_bytes"
+        case memoryTotalBytes = "memory_total_bytes"
+        case memoryPercent = "memory_percent"
+        case cpuPercent = "cpu_percent"
+        case diskAvailableBytes = "disk_available_bytes"
+        case diskTotalBytes = "disk_total_bytes"
+        case diskUsedPercent = "disk_used_percent"
+        case networkRxBps = "network_rx_bps"
+        case networkTxBps = "network_tx_bps"
+        case networkBaselineRxBps = "network_baseline_rx_bps"
+        case networkBaselineTxBps = "network_baseline_tx_bps"
+        case networkInterface = "network_interface"
+        case activeSpikeDirection = "active_spike_direction"
+        case thermalLabel = "thermal_label"
+        case uptimeLabel = "uptime_label"
+    }
+}
+
 struct SystemSnapshot {
     enum ThermalLevel {
         case normal
@@ -39,6 +77,8 @@ struct SystemSnapshot {
     let diskUsedPercent: Double?
     let networkRxBps: Double?
     let networkTxBps: Double?
+    let networkBaselineRxBps: Double
+    let networkBaselineTxBps: Double
     let networkInterface: String?
     let activeSpikeDirection: String?
     let thermalLabel: String
@@ -83,6 +123,27 @@ struct SystemSnapshot {
         return "\(Int(pct.rounded()))%"
     }
 
+    var telemetryPayload: SystemTelemetryPayload {
+        SystemTelemetryPayload(
+            sampledAt: sampledAt,
+            memoryUsedBytes: memoryUsedBytes,
+            memoryTotalBytes: memoryTotalBytes,
+            memoryPercent: memoryPercent.map { ($0 * 10).rounded() / 10 },
+            cpuPercent: cpuPercent.map { ($0 * 10).rounded() / 10 },
+            diskAvailableBytes: diskAvailableBytes,
+            diskTotalBytes: diskTotalBytes,
+            diskUsedPercent: diskUsedPercent.map { ($0 * 10).rounded() / 10 },
+            networkRxBps: Int64(max(networkRxBps ?? 0, 0).rounded()),
+            networkTxBps: Int64(max(networkTxBps ?? 0, 0).rounded()),
+            networkBaselineRxBps: Int64(max(networkBaselineRxBps, 0).rounded()),
+            networkBaselineTxBps: Int64(max(networkBaselineTxBps, 0).rounded()),
+            networkInterface: networkInterface ?? "en0",
+            activeSpikeDirection: activeSpikeDirection,
+            thermalLabel: thermalLabel,
+            uptimeLabel: uptimeLabel
+        )
+    }
+
     static func formatRate(_ bps: Double) -> String {
         if bps >= 1_000_000 {
             return String(format: "%.1f MB/s", bps / 1_000_000.0)
@@ -108,12 +169,12 @@ private struct InterfaceCounters {
 
 private struct NetworkSpikeDetector {
     static let windowSize = 60
-    static let minWarmupSamples = 5
-    static let sustainedSeconds = 3
+    static let minWarmupSamples = 4
+    static let sustainedSeconds = 2
     static let baselineMultiplier = 3.0
-    static let uploadFloorBps = 1_000_000.0     // 1.0 MB/s
-    static let downloadFloorBps = 5_000_000.0   // 5.0 MB/s
-    static let cooldownSeconds: TimeInterval = 60
+    static let uploadFloorBps = 400_000.0       // 400 KB/s (~3.2 Mbps)
+    static let downloadFloorBps = 1_500_000.0   // 1.5 MB/s (~12 Mbps)
+    static let cooldownSeconds: TimeInterval = 30
     static let highlightSeconds: TimeInterval = 12
 
     private var previousCounters: [String: InterfaceCounters] = [:]
@@ -127,18 +188,23 @@ private struct NetworkSpikeDetector {
     private var lastHighlightDirection: String?
     private var lastHighlightUntil: Date?
 
-    mutating func sample(now: Date = Date()) -> (rxBps: Double?, txBps: Double?, primaryInterface: String?, activeDirection: String?, spikes: [NetworkSpikeEvent]) {
+    mutating func sample(now: Date = Date()) -> (
+        rxBps: Double?, txBps: Double?, baseRxBps: Double, baseTxBps: Double,
+        primaryInterface: String?, activeDirection: String?, spikes: [NetworkSpikeEvent]
+    ) {
         let current = Self.readCounters()
         defer {
             previousCounters = current
             previousSampleDate = now
         }
+        let uploadBase = average(txHistory)
+        let downloadBase = average(rxHistory)
         guard let prevDate = previousSampleDate else {
-            return (nil, nil, current.keys.sorted().first, nil, [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, [])
         }
         let elapsed = now.timeIntervalSince(prevDate)
         guard elapsed >= 0.25 else {
-            return (nil, nil, current.keys.sorted().first, activeHighlight(at: now), [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, activeHighlight(at: now), [])
         }
 
         var totalRxDelta: UInt64 = 0
@@ -166,8 +232,6 @@ private struct NetworkSpikeDetector {
         let txBps = Double(totalTxDelta) / elapsed
 
         var emitted: [NetworkSpikeEvent] = []
-        let uploadBase = average(txHistory)
-        let downloadBase = average(rxHistory)
 
         let uploadHigh = txHistory.count >= Self.minWarmupSamples
             && txBps >= Self.uploadFloorBps
@@ -229,7 +293,7 @@ private struct NetworkSpikeDetector {
         } else {
             activeDir = activeHighlight(at: now)
         }
-        return (rxBps, txBps, busiestInterface, activeDir, emitted)
+        return (rxBps, txBps, average(rxHistory), average(txHistory), busiestInterface, activeDir, emitted)
     }
 
     private func activeHighlight(at now: Date) -> String? {
@@ -314,6 +378,8 @@ final class SystemMetricsMonitor: ObservableObject {
             cpuPercentOverride: nil,
             networkRxBps: nil,
             networkTxBps: nil,
+            networkBaselineRxBps: 0,
+            networkBaselineTxBps: 0,
             networkInterface: nil,
             activeSpikeDirection: nil
         )
@@ -357,6 +423,8 @@ final class SystemMetricsMonitor: ObservableObject {
                 cpuPercentOverride: cpuPercent,
                 networkRxBps: net.rxBps,
                 networkTxBps: net.txBps,
+                networkBaselineRxBps: net.baseRxBps,
+                networkBaselineTxBps: net.baseTxBps,
                 networkInterface: net.primaryInterface,
                 activeSpikeDirection: net.activeDirection
             )
@@ -371,6 +439,8 @@ final class SystemMetricsMonitor: ObservableObject {
                 diskUsedPercent: snapshot.diskUsedPercent,
                 networkRxBps: net.rxBps ?? snapshot.networkRxBps,
                 networkTxBps: net.txBps ?? snapshot.networkTxBps,
+                networkBaselineRxBps: net.baseRxBps,
+                networkBaselineTxBps: net.baseTxBps,
                 networkInterface: net.primaryInterface ?? snapshot.networkInterface,
                 activeSpikeDirection: net.activeDirection,
                 thermalLabel: snapshot.thermalLabel,
@@ -385,6 +455,8 @@ final class SystemMetricsMonitor: ObservableObject {
         cpuPercentOverride: Double?,
         networkRxBps: Double?,
         networkTxBps: Double?,
+        networkBaselineRxBps: Double,
+        networkBaselineTxBps: Double,
         networkInterface: String?,
         activeSpikeDirection: String?
     ) -> SystemSnapshot {
@@ -409,6 +481,8 @@ final class SystemMetricsMonitor: ObservableObject {
             diskUsedPercent: diskUsedPercent,
             networkRxBps: networkRxBps,
             networkTxBps: networkTxBps,
+            networkBaselineRxBps: networkBaselineRxBps,
+            networkBaselineTxBps: networkBaselineTxBps,
             networkInterface: networkInterface,
             activeSpikeDirection: activeSpikeDirection,
             thermalLabel: thermalLabel,
@@ -431,7 +505,6 @@ final class SystemMetricsMonitor: ObservableObject {
             }
         }
         guard status == KERN_SUCCESS else { return nil }
-        // Etkinlik Monitörü "Kullanılan Bellek" yaklaşımı: App (internal - purgeable) + Wired + Compressed.
         let internalPages = UInt64(stats.internal_page_count)
         let purgeablePages = UInt64(stats.purgeable_count)
         let appPages = internalPages >= purgeablePages ? internalPages - purgeablePages : 0

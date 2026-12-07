@@ -203,6 +203,7 @@ private struct Report: Encodable {
     let watchedApps: [AppLabel]?
     let appLaunches: [AppLaunch]?
     let networkSpikes: [NetworkSpikeEvent]?
+    let systemTelemetry: SystemTelemetryPayload?
     let securityScan: SecurityScan?
 
     enum CodingKeys: String, CodingKey {
@@ -211,6 +212,7 @@ private struct Report: Encodable {
         case watchedApps = "watched_apps"
         case appLaunches = "app_launches"
         case networkSpikes = "network_spikes"
+        case systemTelemetry = "system_telemetry"
         case securityScan = "security_scan"
     }
 }
@@ -276,6 +278,7 @@ private final class Watcher: ObservableObject {
     private var pickingFiles = false
     private var pendingLaunches: [AppLaunch] = []
     private var pendingNetworkSpikes: [NetworkSpikeEvent] = []
+    var telemetryProvider: (() -> SystemTelemetryPayload?)?
     private let appSelectionKey = "watchedApplicationPaths"
     private let baseURL = URL(string: "http://127.0.0.1:8503/api/live-evidence/")!
     private let session: URLSession
@@ -490,9 +493,11 @@ private final class Watcher: ObservableObject {
             }
             if !pending.isEmpty || !launches.isEmpty || !spikes.isEmpty || pendingScan != nil || files != lastReported || ContinuousClock.now >= nextHeartbeat {
                 do {
+                    let telemetry = connection.networkSpikes == true ? telemetryProvider?() : nil
                     let report = Report(changes: pending, watchedFiles: files, watchedApps: appInventory,
                                         appLaunches: launches.isEmpty ? nil : launches,
                                         networkSpikes: spikes.isEmpty ? nil : spikes,
+                                        systemTelemetry: telemetry,
                                         securityScan: pendingScan)
                     let (_, response) = try await post("report", report, token: connection.token)
                     appInventory = nil
@@ -508,7 +513,7 @@ private final class Watcher: ObservableObject {
                     pendingLaunches.removeFirst(launches.count)
                     pendingNetworkSpikes.removeFirst(spikes.count)
                     lastReported = files
-                    nextHeartbeat = .now.advanced(by: .seconds(3))
+                    nextHeartbeat = .now.advanced(by: .seconds(connection.networkSpikes == true ? 2 : 3))
                 } catch PanelError.invalidToken {
                     status = "Bağlantı sona erdi. Panelden yeni eşleştirme kodu al."
                     return
@@ -563,6 +568,9 @@ private final class LiveEvidenceDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        watcher.telemetryProvider = { [weak metrics] in
+            metrics?.snapshot.telemetryPayload
+        }
         metrics.onNetworkSpike = { [weak watcher] spike in
             watcher?.enqueueNetworkSpike(spike)
         }

@@ -248,3 +248,28 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(self.client.post(report_path, json={"network_spikes": [bad]}, headers=headers).status_code, 422)
         bad_rate = {**spike, "id": str(uuid4()), "rate_bps": 0}
         self.assertEqual(self.client.post(report_path, json={"network_spikes": [bad_rate]}, headers=headers).status_code, 422)
+
+        telemetry = {
+            "sampled_at": "2026-12-07T16:55:02Z",
+            "memory_used_bytes": 13_000_000_000,
+            "memory_total_bytes": 25_769_803_776,
+            "memory_percent": 50.4,
+            "cpu_percent": 14.2,
+            "disk_available_bytes": 196_000_000_000,
+            "disk_total_bytes": 494_000_000_000,
+            "disk_used_percent": 60.3,
+            "network_rx_bps": 4_100_000,
+            "network_tx_bps": 120_000,
+            "network_baseline_rx_bps": 80_000,
+            "network_baseline_tx_bps": 40_000,
+            "network_interface": "en0",
+            "active_spike_direction": "download",
+            "thermal_label": "Normal",
+            "uptime_label": "16s 47dk",
+        }
+        self.assertEqual(self.client.post(report_path, json={"system_telemetry": telemetry}, headers=headers).status_code, 204)
+        feed = self.client.get(self.path).json()
+        self.assertEqual(feed["telemetry"]["network_rx_bps"], 4_100_000)
+        self.assertEqual(feed["telemetry"]["active_spike_direction"], "download")
+        self.assertEqual(len(feed["telemetry_history"]), 1)
+        self.assertEqual(feed["telemetry_history"][0]["rx_bps"], 4_100_000)

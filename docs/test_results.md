@@ -11,7 +11,7 @@
   - `tests/test_live_evidence.py`: 100 uygulamaya kadar envanter/simge aktarımı, artımlı yoklama ve anormal ağ trafiği bildirimi (`network_spike`) doğrulama/tekilleştirme/inceleme akışı.
   - `tests/test_security_audit.py`: Günlük okumanın eşleştirilmiş ve denetimi açık cihaz gerektirmesi, boş kayıt ile okuma hatası ayrımı.
   - `tests/test_service.py`: Canlı dosya, uygulama, ağ trafiği artışı (`DE.CM-01`) ve günlük incelemelerinde kaynak doğrulamalı Ollama çağrısı ve hata yönetimi.
-- Ön yüz JavaScript dosyaları (`web/static/*.js`) `node --check` sözdizimi kontrolünden geçti. Mac ajanı (`desktop/LiveEvidence.swift`, `desktop/SecurityAudit.swift`, `desktop/SystemMetrics.swift`, v1.15) `sh scripts/build_mac_companion.sh` ile hatasız derlenip yerel imzalandı.
+- Ön yüz JavaScript dosyaları (`web/static/*.js`) `node --check` sözdizimi kontrolünden geçti. Mac ajanı (`desktop/LiveEvidence.swift`, `desktop/SecurityAudit.swift`, `desktop/SystemMetrics.swift`, v1.16) `sh scripts/build_mac_companion.sh` ile hatasız derlenip yerel imzalandı.
 - **Kapsam notu:** Otomatik testler deterministik regresyon doğrulaması için örnek/sentetik günlük kayıtları ve taklit edilmiş (stub) model yanıtları kullanır; bu testler gerçek model doğruluk ölçümü kanıtı değildir. Gerçek macOS güvenlik duvarı kayıtlarıyla `LOG-FW-01` uyarısı, dayanak kayıtlarının gösterimi ve yerel Ollama (`qwen3:8b`) incelemesi P1 canlı doğrulama oturumunda tamamlanmıştır (`README.md`, `docs/development_plan.md`).
 
 ## P0 doğrulama sonuçları

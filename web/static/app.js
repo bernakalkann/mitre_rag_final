@@ -201,16 +201,18 @@ function showView(name) {
   byId("view-map").hidden = name !== "map";
   byId("view-alerts").hidden = !liveView;
   byId("view-logs").hidden = name !== "logs";
+  byId("view-network").hidden = name !== "network";
   byId("file-desktop").hidden = name !== "files";
   byId("app-desktop").hidden = name !== "apps";
   byId("view-case").hidden = name !== "case";
   const titles = {audit: "Güvenlik denetimi", alerts: "Canlı uyarılar", files: "Dosya takibi",
-    apps: "Uygulama takibi", logs: "Güvenlik günlükleri", map: "Kanıt haritası"};
+    apps: "Uygulama takibi", logs: "Güvenlik günlükleri", network: "Sistem ve ağ", map: "Kanıt haritası"};
   byId("result-title").textContent = titles[name] ?? (lastResult ? chatTitle() : "İnceleme");
   if (liveView) {
     byId("view-alerts").dataset.scope = name;
     renderLiveWorkspace();
   }
+  if (name === "network" && typeof renderNetworkView === "function") renderNetworkView();
   for (const control of document.querySelectorAll("[data-view][aria-pressed]")) {
     control.setAttribute("aria-pressed", String(control.dataset.view === name));
   }

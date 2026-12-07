@@ -122,6 +122,25 @@ class NetworkSpike(BaseModel):
     interface: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
 
 
+class SystemTelemetry(BaseModel):
+    sampled_at: AwareDatetime
+    memory_used_bytes: int | None = Field(default=None, ge=0, le=10_000_000_000_000)
+    memory_total_bytes: int = Field(ge=1, le=10_000_000_000_000)
+    memory_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    cpu_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    disk_available_bytes: int | None = Field(default=None, ge=0, le=1_000_000_000_000_000)
+    disk_total_bytes: int | None = Field(default=None, ge=1, le=1_000_000_000_000_000)
+    disk_used_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    network_rx_bps: int = Field(ge=0, le=100_000_000_000)
+    network_tx_bps: int = Field(ge=0, le=100_000_000_000)
+    network_baseline_rx_bps: int = Field(default=0, ge=0, le=100_000_000_000)
+    network_baseline_tx_bps: int = Field(default=0, ge=0, le=100_000_000_000)
+    network_interface: str = Field(default="en0", min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    active_spike_direction: Literal["upload", "download"] | None = None
+    thermal_label: str = Field(min_length=1, max_length=32)
+    uptime_label: str = Field(min_length=1, max_length=32)
+
+
 class WatchedApp(AppLabel):
     icon_png: str | None = Field(default=None, max_length=40_000)
 
@@ -148,6 +167,7 @@ class Report(BaseModel):
     watched_apps: list[WatchedApp] | None = Field(default=None, max_length=MAX_WATCHED_APPS)
     app_launches: list[AppLaunch] = Field(default_factory=list, max_length=EVENT_LIMIT)
     network_spikes: list[NetworkSpike] = Field(default_factory=list, max_length=50)
+    system_telemetry: SystemTelemetry | None = None
     security_scan: security_audit.Scan | None = None
 
 
@@ -165,6 +185,8 @@ class Device:
     log_checked_at: str | None = None
     log_error: str | None = None
     log_truncated: bool = False
+    system_telemetry: dict | None = None
+    telemetry_history: deque = field(default_factory=lambda: deque(maxlen=60))
 
 
 class LiveEvidence:
@@ -207,6 +229,8 @@ def live_status(request: Request, response: Response, account: Account, app_inve
             "watched_files": device.watched_files if device else [],
             "watched_apps": apps,
             "app_inventory_revision": device.app_inventory_revision if device else None,
+            "telemetry": device.system_telemetry if device else None,
+            "telemetry_history": list(device.telemetry_history) if device else [],
         }
 
 
@@ -279,6 +303,17 @@ def report(body: Report, request: Request, response: Response):
                 device.app_inventory_revision = uuid4()
         device.last_seen = monotonic()
         device.last_report_at = received.isoformat()
+        if body.system_telemetry is not None:
+            snapshot = body.system_telemetry.model_dump(mode="json")
+            device.system_telemetry = snapshot
+            device.telemetry_history.append({
+                "sampled_at": snapshot["sampled_at"],
+                "rx_bps": snapshot["network_rx_bps"],
+                "tx_bps": snapshot["network_tx_bps"],
+                "base_rx_bps": snapshot["network_baseline_rx_bps"],
+                "base_tx_bps": snapshot["network_baseline_tx_bps"],
+                "spike": snapshot["active_spike_direction"],
+            })
         seen = {event["id"] for event in device.events}
         changes = [body.change, *body.changes] if body.change else body.changes
         for change in changes:

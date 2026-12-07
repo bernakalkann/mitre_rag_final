@@ -20,6 +20,8 @@ let livePoll = null;
 let latestChange = null;
 let toastAppId = null;
 let toastEvent = null;
+let liveTelemetry = null;
+let liveTelemetryHistory = [];
 
 function clearLiveEvidence() {
   livePoll?.abort();
@@ -33,9 +35,12 @@ function clearLiveEvidence() {
   recentLiveEvents = [];
   activeLiveFile = null;
   activeLiveApp = null;
+  liveTelemetry = null;
+  liveTelemetryHistory = [];
   byId("watched-app-search").value = "";
   readLiveEvents = new Set();
   renderLiveWorkspace();
+  renderNetworkView();
   byId("live-code").textContent = "";
   byId("live-error").textContent = "";
   byId("live-download-status").hidden = true;
@@ -247,6 +252,164 @@ function renderDesktopIcons(container, items, activeId, onSelect) {
   container.scrollLeft = scrollLeft;
 }
 
+function formatGiB(bytes) {
+  if (bytes == null) return "—";
+  return `${new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 1}).format(bytes / 1_073_741_824)} GB`;
+}
+
+function formatDiskGB(bytes) {
+  if (bytes == null) return "—";
+  return `${Math.round(bytes / 1_000_000_000)} GB`;
+}
+
+function setTelemetryBar(id, percent) {
+  const bar = byId(id);
+  const clamped = Number.isFinite(percent) ? Math.min(Math.max(percent, 0), 100) : 0;
+  bar.style.width = `${clamped}%`;
+  bar.dataset.level = clamped >= 90 ? "high" : clamped >= 75 ? "warn" : "normal";
+}
+
+function renderNetworkChart(history, telemetry) {
+  const svg = byId("network-chart");
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+  svg.replaceChildren();
+  const w = 600;
+  const h = 170;
+  const padL = 8;
+  const padR = 8;
+  const padT = 16;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  for (const frac of [0.25, 0.5, 0.75, 1]) {
+    const y = padT + plotH * frac;
+    svg.append(el("line", {x1: padL, y1: y, x2: w - padR, y2: y, class: "chart-grid"}));
+  }
+
+  if (!history.length) {
+    const text = el("text", {x: w / 2, y: h / 2, "text-anchor": "middle", class: "chart-empty-label"});
+    text.textContent = "Canlı ağ akışı bekleniyor…";
+    svg.append(text);
+    return;
+  }
+
+  const maxData = Math.max(
+    1_500_000,
+    ...history.map(p => Math.max(p.rx_bps, p.tx_bps, (p.base_rx_bps ?? 0) * 3, (p.base_tx_bps ?? 0) * 3)),
+  );
+  const scaleY = bps => padT + plotH - (Math.min(bps, maxData) / maxData) * plotH;
+  const count = Math.max(history.length - 1, 1);
+  const scaleX = idx => history.length === 1 ? padL + plotW : padL + (idx / count) * plotW;
+
+  const rxPts = history.map((p, i) => `${scaleX(i).toFixed(1)},${scaleY(p.rx_bps).toFixed(1)}`).join(" ");
+  const txPts = history.map((p, i) => `${scaleX(i).toFixed(1)},${scaleY(p.tx_bps).toFixed(1)}`).join(" ");
+  const rxArea = `${padL},${padT + plotH} ${rxPts} ${scaleX(history.length - 1).toFixed(1)},${padT + plotH}`;
+
+  svg.append(el("polygon", {points: rxArea, class: "chart-rx-area"}));
+
+  const thresholdRx = Math.max(1_500_000, (telemetry?.network_baseline_rx_bps ?? 0) * 3);
+  if (thresholdRx <= maxData) {
+    const yTh = scaleY(thresholdRx);
+    svg.append(el("line", {x1: padL, y1: yTh, x2: w - padR, y2: yTh, class: "chart-threshold"}));
+    const thLabel = el("text", {x: w - padR - 4, y: Math.max(padT + 10, yTh - 4), "text-anchor": "end", class: "chart-axis-label"});
+    thLabel.textContent = `↓ Eşik ${formatNetworkRate(thresholdRx)}`;
+    svg.append(thLabel);
+  }
+
+  svg.append(el("polyline", {points: rxPts, class: "chart-rx-line"}));
+  svg.append(el("polyline", {points: txPts, class: "chart-tx-line"}));
+
+  history.forEach((p, i) => {
+    if (!p.spike) return;
+    const val = p.spike === "upload" ? p.tx_bps : p.rx_bps;
+    svg.append(el("circle", {cx: scaleX(i), cy: scaleY(val), r: 4.5, class: "chart-spike-dot"}));
+  });
+
+  const maxLabel = el("text", {x: padL + 4, y: padT + 10, class: "chart-axis-label"});
+  maxLabel.textContent = `Üst ölçek: ${formatNetworkRate(maxData)}`;
+  svg.append(maxLabel);
+}
+
+function renderNetworkView() {
+  const spikes = recentLiveEvents.filter(event => event.kind === "network_spike");
+  const badge = byId("network-alert-badge");
+  badge.hidden = !spikes.length;
+  badge.title = spikes.length ? `${spikes.length} ağ uyarısı` : "";
+  updateLiveLabel(badge, spikes.length > 99 ? "99+" : spikes.length ? String(spikes.length) : "");
+
+  const t = liveTelemetry;
+  const pill = byId("network-spike-pill");
+  if (!t) {
+    byId("network-status").textContent = liveOnline
+      ? "Mac bağlı — canlı ağ ve sistem verisi için Mac ajanının v1.16 sürümünü aç."
+      : "Canlı sistem verisi için Mac ajanını (v1.16) bağla.";
+    pill.hidden = true;
+    byId("network-meta").textContent = "Arayüz bekleniyor…";
+    byId("net-rx-now").textContent = "—";
+    byId("net-tx-now").textContent = "—";
+    byId("net-baseline").textContent = "Taban çizgisi hesaplanıyor…";
+    byId("tel-ram-pct").textContent = "—";
+    byId("tel-ram-detail").textContent = "Veri bekleniyor…";
+    byId("tel-cpu-pct").textContent = "—";
+    byId("tel-disk-pct").textContent = "—";
+    byId("tel-disk-detail").textContent = "Veri bekleniyor…";
+    byId("tel-thermal").textContent = "—";
+    byId("tel-uptime").textContent = "Çalışma süresi bekleniyor…";
+    setTelemetryBar("tel-ram-bar", 0);
+    setTelemetryBar("tel-cpu-bar", 0);
+    setTelemetryBar("tel-disk-bar", 0);
+  } else {
+    byId("network-status").textContent = `Mac bağlı · Son ölçüm ${liveTime.format(new Date(t.sampled_at))}`;
+    if (t.active_spike_direction) {
+      pill.hidden = false;
+      pill.textContent = t.active_spike_direction === "upload" ? "Yüksek yükleme tespit edildi" : "Yüksek indirme tespit edildi";
+    } else {
+      pill.hidden = true;
+    }
+    byId("network-meta").textContent = `Arayüz: ${t.network_interface} · Son ${liveTelemetryHistory.length} ölçüm`;
+    byId("net-rx-now").textContent = formatNetworkRate(t.network_rx_bps);
+    byId("net-tx-now").textContent = formatNetworkRate(t.network_tx_bps);
+    byId("net-baseline").textContent = `Taban: ↓ ${formatNetworkRate(t.network_baseline_rx_bps)} · ↑ ${formatNetworkRate(t.network_baseline_tx_bps)}`;
+    byId("tel-ram-pct").textContent = t.memory_percent != null ? `%${Math.round(t.memory_percent)}` : "—";
+    byId("tel-ram-detail").textContent = `${formatGiB(t.memory_used_bytes)} / ${formatGiB(t.memory_total_bytes)}`;
+    setTelemetryBar("tel-ram-bar", t.memory_percent ?? 0);
+    byId("tel-cpu-pct").textContent = t.cpu_percent != null ? `%${Math.round(t.cpu_percent)}` : "—";
+    setTelemetryBar("tel-cpu-bar", t.cpu_percent ?? 0);
+    byId("tel-disk-pct").textContent = t.disk_used_percent != null ? `%${Math.round(t.disk_used_percent)}` : "—";
+    byId("tel-disk-detail").textContent = t.disk_available_bytes != null && t.disk_total_bytes != null
+      ? `${formatDiskGB(t.disk_available_bytes)} boş / ${formatDiskGB(t.disk_total_bytes)}` : "Ölçülemedi";
+    setTelemetryBar("tel-disk-bar", t.disk_used_percent ?? 0);
+    byId("tel-thermal").textContent = t.thermal_label;
+    byId("tel-uptime").textContent = `Çalışma süresi: ${t.uptime_label}`;
+  }
+  renderNetworkChart(liveTelemetryHistory, t);
+
+  const list = byId("network-spikes");
+  byId("network-spikes-empty").hidden = Boolean(spikes.length);
+  list.replaceChildren(...spikes.map(change => {
+    const entry = element("li", undefined, "live-event");
+    entry.dataset.level = "review";
+    const details = element("div", undefined, "live-event-details");
+    const name = element("strong", networkSpikeTitle(change));
+    name.append(alertBadge("İncele", "review"));
+    const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
+    details.append(name, element("p", `Ağ trafiği anomalisi · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
+    const summary = element("div", undefined, "live-event-summary");
+    const visual = element("span", undefined, "event-app-icon");
+    visual.setAttribute("aria-hidden", "true");
+    visual.append(element("span", change.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
+    summary.append(visual, details);
+    entry.append(summary, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
+    return entry;
+  }));
+}
+
 function renderLiveWorkspace() {
   const scope = byId("view-alerts").dataset.scope ?? "alerts";
   const files = new Map(watchedFiles.map(file => [file.id, {...file, active: true}]));
@@ -399,6 +562,8 @@ async function pollLiveEvidence() {
     const apps = feed.watched_apps === null ? watchedApps : (feed.watched_apps ?? []);
     appInventoryRevision = feed.app_inventory_revision ?? null;
     const signature = JSON.stringify([files, appInventoryRevision ?? apps, Boolean(feed.online), feed.events.map(event => event.id)]);
+    liveTelemetry = feed.telemetry ?? null;
+    liveTelemetryHistory = feed.telemetry_history ?? [];
     if (signature !== liveSignature) {
       watchedFiles = files;
       watchedApps = apps;
@@ -409,6 +574,7 @@ async function pollLiveEvidence() {
       renderLiveWorkspace();
       showLatestLiveChange(recentLiveEvents[0] ?? null);
     }
+    renderNetworkView();
   } catch (error) {
     if (livePoll === poll && currentAccount?.id === accountId) {
       const detail = poll.signal.aborted ? "Panel yanıt vermedi. Bağlantı tekrar kontrol edilecek." : error.message;

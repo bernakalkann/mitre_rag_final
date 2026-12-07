@@ -7,12 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=net-spike-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=net-panel-1">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=2" defer></script>
-  <script src="/static/app.js?v=net-spike-1" defer></script>
+  <script src="/static/app.js?v=net-panel-1" defer></script>
   <script src="/static/account.js?v=mac-gunlugu-1" defer></script>
-  <script src="/static/live-evidence.js?v=net-spike-1" defer></script>
+  <script src="/static/live-evidence.js?v=net-panel-1" defer></script>
   <script src="/static/security-audit.js?v=p1-gunlukler-1" defer></script>
   <script src="/static/security-events.js?v=3" defer></script>
 </head>
@@ -161,6 +161,7 @@
           <button type="button" data-view="files" aria-controls="view-alerts" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Dosyalar</button>
           <button type="button" data-view="apps" aria-controls="view-alerts" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Uygulamalar</button>
           <button type="button" data-view="logs" aria-controls="view-logs" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Günlükler <span id="log-alert-badge" class="log-alert-badge" hidden></span></button>
+          <button type="button" data-view="network" aria-controls="view-network" aria-pressed="false"><span class="dock-icon" aria-hidden="true"></span>Sistem &amp; Ağ <span id="network-alert-badge" class="log-alert-badge" hidden></span></button>
         </div>
         <div class="review-tabs">
           <button type="button" data-view="case" aria-controls="view-case" aria-pressed="false" disabled>İnceleme</button>
@@ -258,6 +259,58 @@
         </div>
         <p id="audit-log-status" class="muted" role="status"></p>
         <ol id="audit-log-entries"></ol>
+      </section>
+      <section id="view-network" class="alerts-view network-view" aria-labelledby="network-title" hidden>
+        <header class="audit-overview">
+          <div>
+            <h2 id="network-title">Mac sistem ve ağ izleme</h2>
+            <p id="network-status" class="muted" role="status">Canlı sistem verisi için Mac ajanını (v1.16) bağla.</p>
+          </div>
+          <span id="network-spike-pill" class="network-spike-pill" hidden></span>
+        </header>
+        <section class="network-chart-card" aria-labelledby="network-chart-title">
+          <div class="network-chart-header">
+            <div>
+              <h3 id="network-chart-title">Canlı ağ trafiği</h3>
+              <p id="network-meta" class="muted">Arayüz bekleniyor…</p>
+            </div>
+            <div class="network-live-rates">
+              <span class="rate-chip rate-rx">↓ İndirme <strong id="net-rx-now">—</strong></span>
+              <span class="rate-chip rate-tx">↑ Yükleme <strong id="net-tx-now">—</strong></span>
+            </div>
+          </div>
+          <svg id="network-chart" class="network-chart" viewBox="0 0 600 170" preserveAspectRatio="none" role="img" aria-label="Canlı ağ indirme ve yükleme hızı grafiği"></svg>
+          <div class="network-chart-footer muted">
+            <span id="net-baseline">Taban çizgisi hesaplanıyor…</span>
+            <span>Eşik: ↑ ≥ 400 KB/s · ↓ ≥ 1,5 MB/s (tabanın 3× katı, 2 sn)</span>
+          </div>
+        </section>
+        <section class="telemetry-grid" aria-label="Mac sistem kaynakları">
+          <article class="telemetry-card">
+            <header><strong>RAM</strong><span id="tel-ram-pct" class="mono">—</span></header>
+            <p id="tel-ram-detail" class="muted">Veri bekleniyor…</p>
+            <div class="tel-bar"><span id="tel-ram-bar"></span></div>
+          </article>
+          <article class="telemetry-card">
+            <header><strong>CPU</strong><span id="tel-cpu-pct" class="mono">—</span></header>
+            <p id="tel-cpu-detail" class="muted">Anlık işlemci yükü</p>
+            <div class="tel-bar"><span id="tel-cpu-bar"></span></div>
+          </article>
+          <article class="telemetry-card">
+            <header><strong>Disk</strong><span id="tel-disk-pct" class="mono">—</span></header>
+            <p id="tel-disk-detail" class="muted">Veri bekleniyor…</p>
+            <div class="tel-bar"><span id="tel-disk-bar"></span></div>
+          </article>
+          <article class="telemetry-card">
+            <header><strong>Termal &amp; Süre</strong><span id="tel-thermal" class="mono">—</span></header>
+            <p id="tel-uptime" class="muted">Çalışma süresi bekleniyor…</p>
+          </article>
+        </section>
+        <section class="log-section" aria-labelledby="network-spikes-title">
+          <h3 id="network-spikes-title">Anormal ağ trafiği uyarıları</h3>
+          <p id="network-spikes-empty" class="muted">Henüz anormal ağ yükselişi kaydedilmedi. Hız testi veya büyük dosya aktarımı sırasında eşik aşılırsa burada görünür.</p>
+          <ul id="network-spikes" class="live-events"></ul>
+        </section>
       </section>
       <section id="view-alerts" class="alerts-view" aria-label="Canlı uyarılar" hidden>
         <section id="file-desktop" class="watched-desktop" aria-labelledby="watched-title" hidden>
