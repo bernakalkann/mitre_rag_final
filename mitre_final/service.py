@@ -159,13 +159,25 @@ def _is_cli_process(name):
     return False
 
 
+def _dominant_processes(procs, direction):
+    if not procs:
+        return []
+    key = "tx_bps" if direction == "upload" else "rx_bps"
+    ranked = sorted(procs, key=lambda item: item.get(key, 0), reverse=True)
+    lead_rate = ranked[0].get(key, 0)
+    floor = max(100_000, lead_rate * 0.25)
+    significant = [item for item in ranked if item.get(key, 0) >= floor]
+    return significant or [ranked[0]]
+
+
 def classify_network_spike(event):
     procs = event.get("top_processes") or []
     direction = event.get("direction", "download")
-    ports = _extract_remote_ports(procs)
+    dominant = _dominant_processes(procs, direction)
+    ports = _extract_remote_ports(dominant)
     unusual_ports = [port for port in ports if port not in (80, 443)]
 
-    for proc in procs:
+    for proc in dominant:
         name = proc.get("process", "")
         if _is_cli_process(name):
             return {
@@ -186,8 +198,8 @@ def classify_network_spike(event):
             "reason": f"Standart web portları (80/443) dışında dış port kullanımı gözlendi ({port_list}).",
         }
 
-    if procs:
-        lead = procs[0].get("process", "")
+    if dominant:
+        lead = dominant[0].get("process", "")
         low = lead.lower()
         if direction == "download" and any(token in low for token in _NET_BROWSERS_OS):
             return {

@@ -150,17 +150,20 @@ class AnalysisServiceTests(unittest.TestCase):
     def test_network_spike_three_tier_classification(self):
         cases = [
             ("normal", "Normal", "NET-WEB-01",
-             {"direction": "download", "top_processes": [{"process": "com.apple.WebKit.Networking", "endpoints": ["23.214.12.5:443"]}]}),
+             {"direction": "download", "top_processes": [
+                 {"process": "com.apple.WebKit.Networking", "rx_bps": 4_400_000, "tx_bps": 90_000, "endpoints": ["23.214.12.5:443"]},
+                 {"process": "Python", "rx_bps": 2_000, "tx_bps": 9_000, "endpoints": []},
+             ]}),
             ("app", "Uygulama", "NET-APP-01",
-             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "endpoints": ["142.251.157.13:443"]}]}),
+             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "rx_bps": 2_500_000, "tx_bps": 10_000, "endpoints": ["142.251.157.13:443"]}]}),
             ("app", "Uygulama", "NET-APP-01",
-             {"direction": "upload", "top_processes": [{"process": "ChatGPT", "endpoints": ["104.18.32.47:443"]}]}),
+             {"direction": "upload", "top_processes": [{"process": "ChatGPT", "rx_bps": 20_000, "tx_bps": 900_000, "endpoints": ["104.18.32.47:443"]}]}),
             ("review", "İncele", "NET-PROC-01",
-             {"direction": "download", "top_processes": [{"process": "curl", "endpoints": ["104.16.132.229:443"]}]}),
+             {"direction": "download", "top_processes": [{"process": "curl", "rx_bps": 4_100_000, "tx_bps": 15_000, "endpoints": ["104.16.132.229:443"]}]}),
             ("review", "İncele", "NET-PORT-01",
-             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "endpoints": ["198.51.100.4:4444"]}]}),
+             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "rx_bps": 2_000_000, "tx_bps": 10_000, "endpoints": ["198.51.100.4:4444"]}]}),
             ("review", "İncele", "NET-EXFIL-01",
-             {"direction": "upload", "top_processes": [{"process": "unknown_daemon", "endpoints": ["203.0.113.5:443"]}]}),
+             {"direction": "upload", "top_processes": [{"process": "unknown_daemon", "rx_bps": 5_000, "tx_bps": 1_200_000, "endpoints": ["203.0.113.5:443"]}]}),
         ]
         for level, badge, rule_id, event in cases:
             result = service.classify_network_spike(event)
