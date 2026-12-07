@@ -209,7 +209,7 @@ private struct NetworkSpikeDetector {
 
     mutating func sample(now: Date = Date()) -> (
         rxBps: Double?, txBps: Double?, baseRxBps: Double, baseTxBps: Double,
-        primaryInterface: String?, activeDirection: String?, spikes: [NetworkSpikeEvent]
+        primaryInterface: String?, activeDirection: String?, shouldWarmSnapshot: Bool, spikes: [NetworkSpikeEvent]
     ) {
         let current = Self.readCounters()
         defer {
@@ -219,11 +219,11 @@ private struct NetworkSpikeDetector {
         let uploadBase = average(txHistory)
         let downloadBase = average(rxHistory)
         guard let prevDate = previousSampleDate else {
-            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, false, [])
         }
         let elapsed = now.timeIntervalSince(prevDate)
         guard elapsed >= 0.25 else {
-            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, activeHighlight(at: now), [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, activeHighlight(at: now), false, [])
         }
 
         var totalRxDelta: UInt64 = 0
@@ -251,12 +251,16 @@ private struct NetworkSpikeDetector {
         let txBps = Double(totalTxDelta) / elapsed
 
         var emitted: [NetworkSpikeEvent] = []
+        var shouldWarmSnapshot = false
 
         let uploadHigh = txHistory.count >= Self.minWarmupSamples
             && txBps >= Self.uploadFloorBps
             && txBps >= uploadBase * Self.baselineMultiplier
         if uploadHigh {
             uploadStreak += 1
+            if uploadStreak == 1 {
+                shouldWarmSnapshot = true
+            }
             if uploadStreak >= Self.sustainedSeconds, canAlert(last: lastUploadAlert, now: now) {
                 lastUploadAlert = now
                 lastHighlightDirection = "upload"
@@ -284,6 +288,9 @@ private struct NetworkSpikeDetector {
             && rxBps >= downloadBase * Self.baselineMultiplier
         if downloadHigh {
             downloadStreak += 1
+            if downloadStreak == 1 {
+                shouldWarmSnapshot = true
+            }
             if downloadStreak >= Self.sustainedSeconds, canAlert(last: lastDownloadAlert, now: now) {
                 lastDownloadAlert = now
                 lastHighlightDirection = "download"
@@ -314,7 +321,7 @@ private struct NetworkSpikeDetector {
         } else {
             activeDir = activeHighlight(at: now)
         }
-        return (rxBps, txBps, average(rxHistory), average(txHistory), busiestInterface, activeDir, emitted)
+        return (rxBps, txBps, average(rxHistory), average(txHistory), busiestInterface, activeDir, shouldWarmSnapshot, emitted)
     }
 
     private func activeHighlight(at now: Date) -> String? {
@@ -388,6 +395,7 @@ final class SystemMetricsMonitor: ObservableObject {
 
     private var previousCPU: CPUTicks?
     private var networkDetector = NetworkSpikeDetector()
+    private var warmNettopSnapshot: (date: Date, rows: [Int32: (name: String, rx: Int64, tx: Int64)])?
     private var timerTask: Task<Void, Never>?
     private var tickCount = 0
 
@@ -432,10 +440,20 @@ final class SystemMetricsMonitor: ObservableObject {
     private func sample(includeSystemMetrics: Bool) {
         let now = Date()
         let net = networkDetector.sample(now: now)
+        if net.shouldWarmSnapshot {
+            Task.detached(priority: .utility) { [weak self] in
+                let rows = Self.readExternalNettopSnapshot()
+                let takenAt = Date()
+                await MainActor.run {
+                    self?.warmNettopSnapshot = (takenAt, rows)
+                }
+            }
+        }
         for spike in net.spikes {
             let handler = onNetworkSpike
+            let baselineSnap = warmNettopSnapshot
             Task.detached(priority: .utility) {
-                let processes = Self.captureTopNetworkProcesses(direction: spike.direction)
+                let processes = Self.captureTopNetworkProcesses(direction: spike.direction, baseline: baselineSnap)
                 let enriched = NetworkSpikeEvent(
                     id: spike.id,
                     observedAt: spike.observedAt,
@@ -659,28 +677,62 @@ final class SystemMetricsMonitor: ObservableObject {
         return String(fallback.prefix(80))
     }
 
-    private nonisolated static func captureTopNetworkProcesses(direction: String) -> [NetworkProcessSample] {
-        guard let output = runReadOnlyCommand(
-            "/usr/bin/nettop", ["-P", "-L", "2", "-s", "1", "-d", "-x", "-J", "bytes_in,bytes_out"], timeoutSeconds: 5
-        ) else {
-            return []
-        }
-        let sections = output.components(separatedBy: ",bytes_in,bytes_out,")
-        guard sections.count >= 3 else { return [] }
-        let deltaSection = sections[sections.count - 1]
-
-        var rows: [(name: String, pid: Int32, rx: Int64, tx: Int64)] = []
-        for rawLine in deltaSection.split(whereSeparator: \.isNewline) {
+    private nonisolated static func parseNettopSection(_ section: String) -> [Int32: (name: String, rx: Int64, tx: Int64)] {
+        var map: [Int32: (name: String, rx: Int64, tx: Int64)] = [:]
+        for rawLine in section.split(whereSeparator: \.isNewline) {
             let fields = rawLine.split(separator: ",", omittingEmptySubsequences: false)
             guard fields.count >= 3 else { continue }
             let procField = String(fields[0]).trimmingCharacters(in: .whitespaces)
             guard let dot = procField.lastIndex(of: "."),
                   let pid = Int32(procField[procField.index(after: dot)...]),
                   let rx = Int64(fields[1].trimmingCharacters(in: .whitespaces)),
-                  let tx = Int64(fields[2].trimmingCharacters(in: .whitespaces)),
-                  rx > 0 || tx > 0 else { continue }
+                  let tx = Int64(fields[2].trimmingCharacters(in: .whitespaces)) else { continue }
             let shortName = String(procField[..<dot])
-            rows.append((shortName, pid, rx, tx))
+            map[pid] = (shortName, rx, tx)
+        }
+        return map
+    }
+
+    private nonisolated static func readExternalNettopSnapshot() -> [Int32: (name: String, rx: Int64, tx: Int64)] {
+        guard let output = runReadOnlyCommand(
+            "/usr/bin/nettop", ["-P", "-L", "1", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 3
+        ) else {
+            return [:]
+        }
+        let sections = output.components(separatedBy: ",bytes_in,bytes_out,")
+        guard let last = sections.last else { return [:] }
+        return parseNettopSection(last)
+    }
+
+    private nonisolated static func captureTopNetworkProcesses(
+        direction: String,
+        baseline: (date: Date, rows: [Int32: (name: String, rx: Int64, tx: Int64)])?
+    ) -> [NetworkProcessSample] {
+        var rows: [(name: String, pid: Int32, rx: Int64, tx: Int64)] = []
+        let now = Date()
+        if let baseline, !baseline.rows.isEmpty, now.timeIntervalSince(baseline.date) <= 4.0 {
+            let elapsed = max(now.timeIntervalSince(baseline.date), 0.5)
+            let current = readExternalNettopSnapshot()
+            for (pid, after) in current {
+                guard let before = baseline.rows[pid] else { continue }
+                let rxDelta = after.rx >= before.rx ? Int64(Double(after.rx - before.rx) / elapsed) : 0
+                let txDelta = after.tx >= before.tx ? Int64(Double(after.tx - before.tx) / elapsed) : 0
+                if rxDelta >= 25_000 || txDelta >= 25_000 {
+                    rows.append((after.name, pid, rxDelta, txDelta))
+                }
+            }
+        }
+        if rows.isEmpty, let output = runReadOnlyCommand(
+            "/usr/bin/nettop", ["-P", "-L", "2", "-s", "1", "-d", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 5
+        ) {
+            let sections = output.components(separatedBy: ",bytes_in,bytes_out,")
+            if sections.count >= 3 {
+                for (pid, item) in parseNettopSection(sections[sections.count - 1]) {
+                    if item.rx >= 25_000 || item.tx >= 25_000 {
+                        rows.append((item.name, pid, item.rx, item.tx))
+                    }
+                }
+            }
         }
         rows.sort { lhs, rhs in
             let primaryL = direction == "upload" ? lhs.tx : lhs.rx

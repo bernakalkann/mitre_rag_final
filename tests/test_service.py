@@ -154,6 +154,10 @@ class AnalysisServiceTests(unittest.TestCase):
                  {"process": "com.apple.WebKit.Networking", "rx_bps": 4_400_000, "tx_bps": 90_000, "endpoints": ["23.214.12.5:443"]},
                  {"process": "Python", "rx_bps": 2_000, "tx_bps": 9_000, "endpoints": []},
              ]}),
+            ("normal", "Normal", "NET-WEB-01",
+             {"direction": "upload", "top_processes": [
+                 {"process": "com.apple.WebKit.Networking", "rx_bps": 40_000, "tx_bps": 950_000, "endpoints": ["23.214.12.5:443"]},
+             ]}),
             ("app", "Uygulama", "NET-APP-01",
              {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "rx_bps": 2_500_000, "tx_bps": 10_000, "endpoints": ["142.251.157.13:443"]}]}),
             ("app", "Uygulama", "NET-APP-01",

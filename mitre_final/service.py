@@ -165,6 +165,8 @@ def _dominant_processes(procs, direction):
     key = "tx_bps" if direction == "upload" else "rx_bps"
     ranked = sorted(procs, key=lambda item: item.get(key, 0), reverse=True)
     lead_rate = ranked[0].get(key, 0)
+    if lead_rate < 25_000:
+        return []
     floor = max(100_000, lead_rate * 0.25)
     significant = [item for item in ranked if item.get(key, 0) >= floor]
     return significant or [ranked[0]]
@@ -201,13 +203,14 @@ def classify_network_spike(event):
     if dominant:
         lead = dominant[0].get("process", "")
         low = lead.lower()
-        if direction == "download" and any(token in low for token in _NET_BROWSERS_OS):
+        if any(token in low for token in _NET_BROWSERS_OS):
+            action = "indirme" if direction == "download" else "yükleme"
             return {
                 "level": "normal",
                 "badge": "Normal",
                 "rule_id": "NET-WEB-01",
-                "category": "Tarayıcı / sistem indirmesi",
-                "reason": f"{lead} bilinen tarayıcı/sistem süreci standart web portu üzerinden indirme yaptı.",
+                "category": f"Tarayıcı / sistem ({action})",
+                "reason": f"{lead} bilinen tarayıcı/sistem süreci standart web portu üzerinden {action} yaptı.",
             }
         if low == "code" or any(token in low for token in _NET_KNOWN_APPS):
             return {

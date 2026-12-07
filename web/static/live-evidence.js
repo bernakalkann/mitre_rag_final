@@ -78,10 +78,10 @@ function formatNetworkRate(bps) {
 function networkSpikeTitle(event) {
   const level = liveAlertLevel(event);
   const rate = formatNetworkRate(event.rate_bps);
-  if (level === "normal") return `Yüksek indirme trafiği (${rate})`;
-  if (level === "app") return `Uygulama ağ trafiği (${rate})`;
-  const label = event.direction === "upload" ? "Şüpheli yükleme trafiği" : "Şüpheli indirme trafiği";
-  return `${label} (${rate})`;
+  const dir = event.direction === "upload" ? "yükleme" : "indirme";
+  if (level === "normal") return `Yüksek ${dir} trafiği (${rate})`;
+  if (level === "app") return `Uygulama ${dir} trafiği (${rate})`;
+  return `Şüpheli ${dir} trafiği (${rate})`;
 }
 
 function networkSpikeProcesses(event) {
