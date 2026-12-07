@@ -539,6 +539,7 @@ private final class Watcher: ObservableObject {
 @MainActor
 private final class LiveEvidenceDelegate: NSObject, NSApplicationDelegate {
     let watcher = Watcher()
+    let metrics = SystemMetricsMonitor()
     private var pickerRequested = false
     private var launched = false
 
@@ -546,6 +547,10 @@ private final class LiveEvidenceDelegate: NSObject, NSApplicationDelegate {
         LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
         launched = true
         showRequestedPicker()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -721,6 +726,163 @@ private struct WatcherView: View {
     }
 }
 
+private struct MenuBarLabelView: View {
+    @ObservedObject var watcher: Watcher
+    @ObservedObject var metrics: SystemMetricsMonitor
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: watcher.running ? "shield.lefthalf.filled" : "shield")
+            if metrics.showMemoryInMenuBar, !metrics.snapshot.menuBarMemoryShort.isEmpty {
+                Text(metrics.snapshot.menuBarMemoryShort)
+                    .monospacedDigit()
+            }
+        }
+        .accessibilityLabel("MITRE-RAG Canlı Kanıt")
+    }
+}
+
+private struct MetricRow: View {
+    let title: String
+    let value: String
+    let detail: String?
+    let percent: Double?
+
+    private var tint: Color {
+        guard let percent else { return .accentColor }
+        if percent >= 90 { return .red }
+        if percent >= 75 { return .orange }
+        return .accentColor
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Text(value).font(.caption.weight(.semibold)).monospacedDigit()
+            }
+            if let percent {
+                ProgressView(value: percent, total: 100)
+                    .tint(tint)
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
+private struct MenuBarPopoverView: View {
+    @ObservedObject var watcher: Watcher
+    @ObservedObject var metrics: SystemMetricsMonitor
+    @Environment(\.openWindow) private var openWindow
+
+    private var thermalColor: Color {
+        switch metrics.snapshot.thermalLevel {
+        case .normal: return .green
+        case .fair: return .orange
+        case .high: return .red
+        }
+    }
+
+    private var monitoringLine: String {
+        guard watcher.running else {
+            return "Panel bağlantısı kapalı · Ajan penceresinden eşleştir"
+        }
+        var parts = ["\(watcher.watchedApps.count) uygulama", "\(watcher.targets.count) dosya"]
+        if watcher.auditEnabled { parts.append("güvenlik denetimi açık") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("MITRE-RAG", systemImage: watcher.running ? "shield.lefthalf.filled" : "shield")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(watcher.running ? Color.green : Color.secondary)
+                        .frame(width: 7, height: 7)
+                    Text(watcher.running ? "Bağlı" : "Hazır")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(watcher.running ? .primary : .secondary)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                MetricRow(
+                    title: "RAM",
+                    value: metrics.snapshot.memoryPercentLabel,
+                    detail: metrics.snapshot.memorySummary,
+                    percent: metrics.snapshot.memoryPercent
+                )
+                MetricRow(
+                    title: "CPU",
+                    value: metrics.snapshot.cpuPercentLabel,
+                    detail: nil,
+                    percent: metrics.snapshot.cpuPercent
+                )
+                MetricRow(
+                    title: "Disk",
+                    value: metrics.snapshot.diskSummary,
+                    detail: nil,
+                    percent: metrics.snapshot.diskUsedPercent
+                )
+                HStack {
+                    Text("Termal durum").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Circle().fill(thermalColor).frame(width: 6, height: 6)
+                        Text(metrics.snapshot.thermalLabel).font(.caption.weight(.medium))
+                    }
+                    Text("·").foregroundStyle(.tertiary)
+                    Text("Süre \(metrics.snapshot.uptimeLabel)")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Canlı izleme").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(monitoringLine)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Menü çubuğunda RAM % göster", isOn: $metrics.showMemoryInMenuBar)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button("Paneli Aç") {
+                    NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8503/")!)
+                }
+                Button("Pencere") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "live-evidence")
+                }
+                Spacer()
+                Button("Çıkış") {
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(width: 292)
+        .onAppear { metrics.refreshNow() }
+    }
+}
+
 @main
 struct LiveEvidenceApp: App {
     @NSApplicationDelegateAdaptor(LiveEvidenceDelegate.self) private var appDelegate
@@ -731,5 +893,12 @@ struct LiveEvidenceApp: App {
                 .onOpenURL(perform: appDelegate.openLink)
         }
         .windowResizability(.contentSize)
+
+        MenuBarExtra {
+            MenuBarPopoverView(watcher: appDelegate.watcher, metrics: appDelegate.metrics)
+        } label: {
+            MenuBarLabelView(watcher: appDelegate.watcher, metrics: appDelegate.metrics)
+        }
+        .menuBarExtraStyle(.window)
     }
 }

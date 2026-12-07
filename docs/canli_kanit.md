@@ -65,7 +65,7 @@ Panel ve masaüstü uygulaması aynı Mac’te çalışır.
 
 ## Gözlem ve sınırları
 
-SwiftUI, dosya seçimi ve eşleştirme için yerel bir macOS arayüzü sağlar. CryptoKit ile
+SwiftUI, dosya seçimi, eşleştirme ve menü çubuğu izlemesi için yerel bir macOS arayüzü sağlar. 1.14 sürümüyle eklenen menü çubuğu penceresi (`MenuBarExtra`), yerel Darwin/Foundation API’leriyle anlık RAM, CPU, disk boş alanı, termal durum ve çalışma süresini salt okunur olarak gösterir; ana pencere kapatıldığında ajan menü çubuğunda çalışmaya devam eder. CryptoKit ile
 seçilen dosyanın SHA-256 özeti yaklaşık bir saniyede bir hesaplanır. İlk okuma
 başlangıç değeridir. Değişen özet için dosya adı ve olay kimliği loopback üzerinden
 gönderilir. İzinli alanları içeren JSON dosyaları için bu iki alanın önceki ve güncel
