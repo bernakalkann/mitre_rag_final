@@ -80,10 +80,20 @@ function networkSpikeTitle(event) {
   return `${label} (${formatNetworkRate(event.rate_bps)})`;
 }
 
+function networkSpikeProcesses(event) {
+  const procs = event.top_processes;
+  if (!procs?.length) return "";
+  return "Süreç: " + procs.map(item => {
+    const rate = formatNetworkRate(event.direction === "upload" ? item.tx_bps : item.rx_bps);
+    const dest = item.endpoints?.length ? ` → ${item.endpoints.slice(0, 2).join(", ")}` : "";
+    return `${item.process} (PID ${item.pid}, ${rate}${dest})`;
+  }).join(" · ");
+}
+
 function networkSpikeDetail(event) {
   const ratio = new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 1}).format(event.ratio);
   return [`Tabanın ${ratio}× katı (taban ${formatNetworkRate(event.baseline_bps)})`,
-    event.interface, `${event.duration_seconds} sn`].filter(Boolean).join(" · ");
+    event.interface, `${event.duration_seconds} sn`, networkSpikeProcesses(event)].filter(Boolean).join(" · ");
 }
 
 function liveAlertLevel(change) {

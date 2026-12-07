@@ -469,7 +469,10 @@ function liveNetworkObservation(event) {
   const dir = event.direction === "upload" ? "yükleme (upload)" : "indirme (download)";
   const rate = typeof formatNetworkRate === "function" ? formatNetworkRate(event.rate_bps) : `${event.rate_bps} B/s`;
   const baseline = typeof formatNetworkRate === "function" ? formatNetworkRate(event.baseline_bps) : `${event.baseline_bps} B/s`;
-  return `Mac ajanı ${liveEventTime(event)} tarihinde ${event.interface} arayüzünde ${event.duration_seconds} saniye süren ${rate} ${dir} trafiği artışı bildirdi (taban çizgisi: ${baseline}, ${event.ratio}× artış). Karar İncele. Bu kayıt trafiği üreten süreci veya hedef adresi içermez; saldırı kanıtı değildir.`;
+  const procNote = typeof networkSpikeProcesses === "function" ? networkSpikeProcesses(event) : "";
+  return `Mac ajanı ${liveEventTime(event)} tarihinde ${event.interface} arayüzünde ${event.duration_seconds} saniye süren ${rate} ${dir} trafiği artışı bildirdi (taban çizgisi: ${baseline}, ${event.ratio}× artış). ` +
+    (procNote ? `${procNote}. ` : "") +
+    "Karar İncele. Bu sürecin ve hedef bağlantıların beklenen bir işlem olup olmadığını değerlendir.";
 }
 
 function liveAssessment(data) {

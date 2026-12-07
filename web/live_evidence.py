@@ -111,6 +111,14 @@ class AppLaunch(AppLabel):
     observed_at: AwareDatetime
 
 
+class NetworkProcess(BaseModel):
+    process: str = Field(min_length=1, max_length=80)
+    pid: int = Field(ge=0, le=10_000_000)
+    rx_bps: int = Field(ge=0, le=100_000_000_000)
+    tx_bps: int = Field(ge=0, le=100_000_000_000)
+    endpoints: list[str] = Field(default_factory=list, max_length=5)
+
+
 class NetworkSpike(BaseModel):
     id: UUID
     observed_at: AwareDatetime
@@ -120,6 +128,7 @@ class NetworkSpike(BaseModel):
     ratio: float = Field(ge=1.0, le=100_000.0)
     duration_seconds: int = Field(ge=1, le=3600)
     interface: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    top_processes: list[NetworkProcess] = Field(default_factory=list, max_length=5)
 
 
 class SystemTelemetry(BaseModel):
@@ -358,6 +367,7 @@ def report(body: Report, request: Request, response: Response):
                 "ratio": round(spike.ratio, 1),
                 "duration_seconds": spike.duration_seconds,
                 "interface": spike.interface,
+                "top_processes": [proc.model_dump(mode="json") for proc in spike.top_processes],
                 "observed_at": spike.observed_at.isoformat(),
                 "received_at": datetime.now(timezone.utc).isoformat(),
             })

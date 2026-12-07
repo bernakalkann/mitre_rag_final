@@ -224,6 +224,15 @@ class LiveEvidenceTests(unittest.TestCase):
             "ratio": 21.0,
             "duration_seconds": 3,
             "interface": "en0",
+            "top_processes": [
+                {
+                    "process": "python3.12",
+                    "pid": 75040,
+                    "rx_bps": 12_000,
+                    "tx_bps": 4_050_000,
+                    "endpoints": ["203.0.113.10:443"],
+                }
+            ],
         }
         report_path = self.path + "/report"
         self.assertEqual(self.client.post(report_path, json={"network_spikes": [spike, spike]}, headers=headers).status_code, 204)
@@ -235,12 +244,14 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(stored["direction"], "upload")
         self.assertEqual(stored["rate_bps"], 4_200_000)
         self.assertEqual(stored["interface"], "en0")
+        self.assertEqual(stored["top_processes"][0]["process"], "python3.12")
 
         review = self.client.post("/api/review/live", json=stored)
         self.assertEqual(review.status_code, 200, review.text)
         body = review.json()
         self.assertIn("4,2 MB/s", body["finding"])
-        self.assertIn("saldırı kanıtı değildir", body["finding"])
+        self.assertIn("python3.12", body["finding"])
+        self.assertIn("203.0.113.10:443", body["finding"])
         self.assertEqual([item["nist_id"] for item in body["sources"]], ["DE.CM-01"])
         self.assertTrue(body["checks"])
 

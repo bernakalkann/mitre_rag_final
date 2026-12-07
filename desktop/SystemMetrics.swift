@@ -1,5 +1,22 @@
+import AppKit
 import Darwin
 import Foundation
+
+struct NetworkProcessSample: Encodable {
+    let process: String
+    let pid: Int32
+    let rxBps: Int64
+    let txBps: Int64
+    let endpoints: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case process
+        case pid
+        case rxBps = "rx_bps"
+        case txBps = "tx_bps"
+        case endpoints
+    }
+}
 
 struct NetworkSpikeEvent: Encodable, Identifiable {
     let id: UUID
@@ -10,6 +27,7 @@ struct NetworkSpikeEvent: Encodable, Identifiable {
     let ratio: Double
     let durationSeconds: Int
     let interfaceName: String
+    let topProcesses: [NetworkProcessSample]
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -20,6 +38,7 @@ struct NetworkSpikeEvent: Encodable, Identifiable {
         case ratio
         case durationSeconds = "duration_seconds"
         case interfaceName = "interface"
+        case topProcesses = "top_processes"
     }
 }
 
@@ -251,7 +270,8 @@ private struct NetworkSpikeDetector {
                     baselineBps: Int64(uploadBase.rounded()),
                     ratio: ratio,
                     durationSeconds: uploadStreak,
-                    interfaceName: busiestInterface
+                    interfaceName: busiestInterface,
+                    topProcesses: []
                 ))
             }
         } else {
@@ -277,7 +297,8 @@ private struct NetworkSpikeDetector {
                     baselineBps: Int64(downloadBase.rounded()),
                     ratio: ratio,
                     durationSeconds: downloadStreak,
-                    interfaceName: busiestInterface
+                    interfaceName: busiestInterface,
+                    topProcesses: []
                 ))
             }
         } else {
@@ -412,7 +433,24 @@ final class SystemMetricsMonitor: ObservableObject {
         let now = Date()
         let net = networkDetector.sample(now: now)
         for spike in net.spikes {
-            onNetworkSpike?(spike)
+            let handler = onNetworkSpike
+            Task.detached(priority: .utility) {
+                let processes = Self.captureTopNetworkProcesses(direction: spike.direction)
+                let enriched = NetworkSpikeEvent(
+                    id: spike.id,
+                    observedAt: spike.observedAt,
+                    direction: spike.direction,
+                    rateBps: spike.rateBps,
+                    baselineBps: spike.baselineBps,
+                    ratio: spike.ratio,
+                    durationSeconds: spike.durationSeconds,
+                    interfaceName: spike.interfaceName,
+                    topProcesses: processes
+                )
+                await MainActor.run {
+                    handler?(enriched)
+                }
+            }
         }
 
         if includeSystemMetrics {
@@ -582,5 +620,110 @@ final class SystemMetricsMonitor: ObservableObject {
             return "\(hours)s \(minutes)dk"
         }
         return "\(minutes)dk"
+    }
+
+    private nonisolated static func runReadOnlyCommand(_ path: String, _ arguments: [String], timeoutSeconds: TimeInterval = 4) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Pipe()
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if process.isRunning {
+            process.terminate()
+            return nil
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8)
+    }
+
+    private nonisolated static func resolveProcessName(pid: Int32, fallback: String) -> String {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        if length > 0 {
+            let fullPath = String(cString: buffer)
+            let name = URL(fileURLWithPath: fullPath).lastPathComponent
+            if !name.isEmpty {
+                return String(name.prefix(80))
+            }
+        }
+        return String(fallback.prefix(80))
+    }
+
+    private nonisolated static func captureTopNetworkProcesses(direction: String) -> [NetworkProcessSample] {
+        guard let output = runReadOnlyCommand(
+            "/usr/bin/nettop", ["-P", "-L", "2", "-s", "1", "-d", "-x", "-J", "bytes_in,bytes_out"], timeoutSeconds: 5
+        ) else {
+            return []
+        }
+        let sections = output.components(separatedBy: ",bytes_in,bytes_out,")
+        guard sections.count >= 3 else { return [] }
+        let deltaSection = sections[sections.count - 1]
+
+        var rows: [(name: String, pid: Int32, rx: Int64, tx: Int64)] = []
+        for rawLine in deltaSection.split(whereSeparator: \.isNewline) {
+            let fields = rawLine.split(separator: ",", omittingEmptySubsequences: false)
+            guard fields.count >= 3 else { continue }
+            let procField = String(fields[0]).trimmingCharacters(in: .whitespaces)
+            guard let dot = procField.lastIndex(of: "."),
+                  let pid = Int32(procField[procField.index(after: dot)...]),
+                  let rx = Int64(fields[1].trimmingCharacters(in: .whitespaces)),
+                  let tx = Int64(fields[2].trimmingCharacters(in: .whitespaces)),
+                  rx > 0 || tx > 0 else { continue }
+            let shortName = String(procField[..<dot])
+            rows.append((shortName, pid, rx, tx))
+        }
+        rows.sort { lhs, rhs in
+            let primaryL = direction == "upload" ? lhs.tx : lhs.rx
+            let primaryR = direction == "upload" ? rhs.tx : rhs.rx
+            if primaryL != primaryR { return primaryL > primaryR }
+            return (lhs.rx + lhs.tx) > (rhs.rx + rhs.tx)
+        }
+        let top = Array(rows.prefix(3))
+        guard !top.isEmpty else { return [] }
+        let endpointsByPID = readEndpoints(for: top.map(\.pid))
+        return top.map { item in
+            NetworkProcessSample(
+                process: resolveProcessName(pid: item.pid, fallback: item.name),
+                pid: item.pid,
+                rxBps: item.rx,
+                txBps: item.tx,
+                endpoints: endpointsByPID[item.pid] ?? []
+            )
+        }
+    }
+
+    private nonisolated static func readEndpoints(for pids: [Int32]) -> [Int32: [String]] {
+        let pidList = pids.map(String.init).joined(separator: ",")
+        guard !pidList.isEmpty,
+              let output = runReadOnlyCommand("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", pidList, "-iTCP", "-sTCP:ESTABLISHED"], timeoutSeconds: 3) else {
+            return [:]
+        }
+        var map: [Int32: [String]] = [:]
+        for line in output.split(whereSeparator: \.isNewline).dropFirst() {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 9, let pid = Int32(parts[1]) else { continue }
+            let nameField = parts.first(where: { $0.contains("->") }).map(String.init) ?? ""
+            guard let arrow = nameField.range(of: "->") else { continue }
+            let remote = String(nameField[arrow.upperBound...])
+            if remote.hasPrefix("127.0.0.1:") || remote.hasPrefix("[::1]:") || remote.hasPrefix("[fe80:") {
+                continue
+            }
+            var existing = map[pid] ?? []
+            if existing.count < 3 && !existing.contains(remote) {
+                existing.append(String(remote.prefix(90)))
+                map[pid] = existing
+            }
+        }
+        return map
     }
 }

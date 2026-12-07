@@ -142,19 +142,40 @@ def review_live_event(event):
         ratio = f"{event['ratio']:.1f}".replace(".", ",")
         iface = event["interface"]
         seconds = event["duration_seconds"]
-        return {
-            "finding": (f"{iface} arayüzünde {seconds} saniye boyunca {rate} {direction} trafiği gözlendi "
-                        f"(taban çizgisi: {baseline}, {ratio}× artış). Bu artış tek başına saldırı kanıtı değildir; "
-                        "büyük bir yedekleme, senkronizasyon, video akışı veya yazılım güncellemesi de olabilir."),
-            "checks": [
+        procs = event.get("top_processes") or []
+        if procs:
+            lead = procs[0]
+            lead_rate = _format_rate_tr(lead["tx_bps"] if event["direction"] == "upload" else lead["rx_bps"])
+            endpoints = ", ".join(lead.get("endpoints") or [])
+            endpoint_note = f" → hedef: {endpoints}" if endpoints else ""
+            finding = (f"{iface} arayüzünde {seconds} sn süren {rate} {direction} artışı "
+                       f"(taban: {baseline}, {ratio}×) sırasında en yüksek trafiği "
+                       f"{lead['process']} (PID {lead['pid']}, {lead_rate}{endpoint_note}) üretti.")
+            checks = [
+                f"{lead['process']} (PID {lead['pid']}) uygulamasında bu anda başlattığın bir indirme, hız testi veya yedekleme olup olmadığını doğrula.",
+                "Bağlanılan hedef IP/portların beklediğin servise ait olduğunu kontrol et." if endpoints
+                else "Aktif bağlantıların hedef IP/port bilgisi yakalanamadı; Etkinlik Monitörü → Ağ sekmesinden bağlantıyı kontrol et.",
+                "Günlükler sekmesinde aynı dakikada güvenlik duvarı engeli oluşup oluşmadığına bak.",
+            ]
+            missing = (["Hedef IP adresinin hangi alan adına (DNS) karşılık geldiği"]
+                       if endpoints else ["Hedef IP adresi / alan adı ve bağlantı portu"])
+        else:
+            finding = (f"{iface} arayüzünde {seconds} saniye boyunca {rate} {direction} trafiği gözlendi "
+                       f"(taban çizgisi: {baseline}, {ratio}× artış). Anlık süreç dökümü yakalanamadığı için "
+                       "trafiği üreten uygulama doğrulanmalıdır.")
+            checks = [
                 "Etkinlik Monitörü → Ağ sekmesinden aynı dakikada yüksek veri gönderen veya alan uygulamayı kontrol et.",
                 "Planlı bir yazılım güncellemesi, bulut yedeklemesi veya büyük dosya aktarımı olup olmadığını doğrula.",
                 "Günlükler sekmesinde aynı zaman aralığında güvenlik duvarı engeli oluşup oluşmadığını incele.",
-            ],
-            "additional_data_needed": [
+            ]
+            missing = [
                 "Trafiği üreten süreç (process) adı ve PID bilgisi",
                 "Hedef IP adresi veya alan adı ile bağlantı portu",
-            ],
+            ]
+        return {
+            "finding": finding,
+            "checks": checks,
+            "additional_data_needed": missing,
             "sources": live_nist_sources("DE.CM-01"),
         }
 
@@ -191,17 +212,19 @@ def answer_live_file(incident, question, history, *, event=None):
         return _generate_followup(incident, question, history, live_nist_sources("PR.PS-04"), live_file=True)
 
     review = review_live_event(event)
-    default_scope = ("DE.CM-01" if event.get("kind") == "network_spike"
+    is_network = event.get("kind") == "network_spike"
+    default_scope = ("DE.CM-01" if is_network
                      else "DE.CM-09" if event.get("kind") == "app_launch" else "PR.PS-04")
     sources = review["sources"] or live_nist_sources(default_scope)
     context = json.dumps({"observation": event, "finding": review["finding"],
                           "verification_steps": review["checks"],
                           "missing_evidence": review["additional_data_needed"]}, ensure_ascii=False)
-    return {**_generate_followup(context, question, history, sources, live_file=True), "checks": review["checks"]}
+    return {**_generate_followup(context, question, history, sources, live_file=not is_network, network_spike=is_network),
+            "checks": review["checks"]}
 
 
-def _generate_followup(incident, question, history, sources, *, live_file=False):
-    options = {"live_file": True} if live_file else {}
+def _generate_followup(incident, question, history, sources, *, live_file=False, network_spike=False):
+    options = {"network_spike": True} if network_spike else ({"live_file": True} if live_file else {})
     with _MODEL_LOCK:
         raw, generation = rag.LocalOllama().answer_question(incident, question, history, sources, **options)
     checked = rag.validate_answer(raw, sources)

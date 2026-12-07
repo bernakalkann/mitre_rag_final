@@ -122,16 +122,27 @@ class AnalysisServiceTests(unittest.TestCase):
             "ratio": 17.0,
             "duration_seconds": 3,
             "interface": "en0",
+            "top_processes": [
+                {
+                    "process": "com.apple.WebKit.Networking",
+                    "pid": 61272,
+                    "rx_bps": 8_100_000,
+                    "tx_bps": 90_000,
+                    "endpoints": ["23.214.12.5:443"],
+                }
+            ],
         }
         review = service.review_live_event(event)
         self.assertIn("8,5 MB/s", review["finding"])
+        self.assertIn("com.apple.WebKit.Networking", review["finding"])
         self.assertEqual([item["nist_id"] for item in review["sources"]], ["DE.CM-01"])
-        reply = {"summary": "Ağ artışı gözlendi; süreç kaydı olmadan saldırı denemez.", "matches": [],
-                 "additional_data_needed": ["Trafiği üreten süreç adı."]}
+        reply = {"summary": "WebKit üzerinden 443 portunda yüksek indirme gözlendi; düşük inceleme önceliği.", "matches": [],
+                 "additional_data_needed": ["Hedef IP alan adı."]}
         with patch("mitre_final.rag.LocalOllama.answer_question",
                    return_value=(reply, {"model": "test-model"})) as model:
-            answer = service.answer_live_file("Ağ artışı", "Neyi kontrol etmeliyim?", [], event=event)
+            answer = service.answer_live_file("Ağ artışı", "Bu trafik normal mi?", [], event=event)
         self.assertEqual(answer["model"], "test-model")
         self.assertEqual([item["nist_id"] for item in model.call_args.args[3]], ["DE.CM-01"])
+        self.assertEqual(model.call_args.kwargs, {"network_spike": True})
         self.assertTrue(answer["checks"])
         self.attack.assert_not_called()
