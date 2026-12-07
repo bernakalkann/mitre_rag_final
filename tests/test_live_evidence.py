@@ -245,6 +245,8 @@ class LiveEvidenceTests(unittest.TestCase):
         self.assertEqual(stored["rate_bps"], 4_200_000)
         self.assertEqual(stored["interface"], "en0")
         self.assertEqual(stored["top_processes"][0]["process"], "python3.12")
+        self.assertEqual(stored["classification"]["level"], "review")
+        self.assertEqual(stored["classification"]["rule_id"], "NET-PROC-01")
 
         review = self.client.post("/api/review/live", json=stored)
         self.assertEqual(review.status_code, 200, review.text)

@@ -122,6 +122,106 @@ def live_nist_sources(*ids):
         raise rag.RagError("Canlı olay incelemesi için NIST kaydı yüklenemedi.") from exc
 
 
+_NET_CLI_TOOLS = {
+    "curl", "wget", "nc", "ncat", "netcat", "socat", "telnet", "ssh", "scp",
+    "sftp", "rsync", "bash", "zsh", "sh", "osascript", "ruby", "perl", "php", "ftp", "tftp",
+}
+_NET_BROWSERS_OS = (
+    "safari", "webkit", "chrome", "firefox", "edge", "brave", "opera",
+    "softwareupdate", "nsurlsessiond", "appstore", "storedownloadd", "cloudd", "mobileasset",
+)
+_NET_KNOWN_APPS = (
+    "antigravity", "language_server", "chatgpt", "codex", "claude", "cursor",
+    "vscode", "code helper", "electron", "studio", "qemu", "ollama", "llama",
+    "whatsapp", "slack", "discord", "spotify", "zoom", "teams", "telegram",
+    "docker", "postman", "dbeaver", "xcode", "git-remote-https",
+)
+
+
+def _extract_remote_ports(procs):
+    ports = []
+    for proc in procs:
+        for endpoint in proc.get("endpoints") or []:
+            if ":" not in endpoint:
+                continue
+            raw_port = endpoint.rsplit(":", 1)[-1]
+            if raw_port.isdigit():
+                port = int(raw_port)
+                if port not in ports:
+                    ports.append(port)
+    return ports
+
+
+def _is_cli_process(name):
+    low = name.strip().lower()
+    if low in _NET_CLI_TOOLS or low.startswith("python"):
+        return True
+    return False
+
+
+def classify_network_spike(event):
+    procs = event.get("top_processes") or []
+    direction = event.get("direction", "download")
+    ports = _extract_remote_ports(procs)
+    unusual_ports = [port for port in ports if port not in (80, 443)]
+
+    for proc in procs:
+        name = proc.get("process", "")
+        if _is_cli_process(name):
+            return {
+                "level": "review",
+                "badge": "İncele",
+                "rule_id": "NET-PROC-01",
+                "category": "Komut satırı / betik aracı",
+                "reason": f"{name} komut satırı/betik aracı yüksek dış ağ trafiği üretti.",
+            }
+
+    if unusual_ports:
+        port_list = ", ".join(str(port) for port in unusual_ports[:3])
+        return {
+            "level": "review",
+            "badge": "İncele",
+            "rule_id": "NET-PORT-01",
+            "category": "Standart dışı port",
+            "reason": f"Standart web portları (80/443) dışında dış port kullanımı gözlendi ({port_list}).",
+        }
+
+    if procs:
+        lead = procs[0].get("process", "")
+        low = lead.lower()
+        if direction == "download" and any(token in low for token in _NET_BROWSERS_OS):
+            return {
+                "level": "normal",
+                "badge": "Normal",
+                "rule_id": "NET-WEB-01",
+                "category": "Tarayıcı / sistem indirmesi",
+                "reason": f"{lead} bilinen tarayıcı/sistem süreci standart web portu üzerinden indirme yaptı.",
+            }
+        if low == "code" or any(token in low for token in _NET_KNOWN_APPS):
+            return {
+                "level": "app",
+                "badge": "Uygulama",
+                "rule_id": "NET-APP-01",
+                "category": "Yapay zekâ / masaüstü uygulaması",
+                "reason": f"{lead} bilinen yapay zekâ/geliştirici uygulaması standart HTTPS üzerinden veri aktardı.",
+            }
+        return {
+            "level": "review",
+            "badge": "İncele",
+            "rule_id": "NET-EXFIL-01",
+            "category": "Bilinmeyen süreç / beklenmeyen trafik",
+            "reason": f"Tanımlı tarayıcı veya masaüstü listesinde olmayan {lead} süreci yüksek dış trafik üretti.",
+        }
+
+    return {
+        "level": "review",
+        "badge": "İncele",
+        "rule_id": "NET-EXFIL-01",
+        "category": "Kaynağı doğrulanamayan trafik",
+        "reason": "Yüksek dış ağ trafiği gözlendi ancak sorumlu süreç yakalanamadı; inceleme önerilir.",
+    }
+
+
 def _format_rate_tr(bps):
     if bps >= 1_000_000:
         return f"{bps / 1_000_000:.1f}".replace(".", ",") + " MB/s"
@@ -136,6 +236,7 @@ def review_live_event(event):
                 "checks": [], "sources": [], "additional_data_needed": []}
 
     if event.get("kind") == "network_spike":
+        verdict = classify_network_spike(event)
         direction = "yükleme (upload)" if event["direction"] == "upload" else "indirme (download)"
         rate = _format_rate_tr(event["rate_bps"])
         baseline = _format_rate_tr(event["baseline_bps"])
@@ -148,11 +249,11 @@ def review_live_event(event):
             lead_rate = _format_rate_tr(lead["tx_bps"] if event["direction"] == "upload" else lead["rx_bps"])
             endpoints = ", ".join(lead.get("endpoints") or [])
             endpoint_note = f" → hedef: {endpoints}" if endpoints else ""
-            finding = (f"{iface} arayüzünde {seconds} sn süren {rate} {direction} artışı "
-                       f"(taban: {baseline}, {ratio}×) sırasında en yüksek trafiği "
-                       f"{lead['process']} (PID {lead['pid']}, {lead_rate}{endpoint_note}) üretti.")
+            finding = (f"[{verdict['badge']} · {verdict['rule_id']}] {verdict['reason']} "
+                       f"{iface} arayüzünde {seconds} sn süren {rate} {direction} (taban: {baseline}, {ratio}×) · "
+                       f"Ana süreç: {lead['process']} (PID {lead['pid']}, {lead_rate}{endpoint_note}).")
             checks = [
-                f"{lead['process']} (PID {lead['pid']}) uygulamasında bu anda başlattığın bir indirme, hız testi veya yedekleme olup olmadığını doğrula.",
+                f"{lead['process']} (PID {lead['pid']}) uygulamasında bu anda başlattığın bir indirme, hız testi veya veri aktarımı olup olmadığını doğrula.",
                 "Bağlanılan hedef IP/portların beklediğin servise ait olduğunu kontrol et." if endpoints
                 else "Aktif bağlantıların hedef IP/port bilgisi yakalanamadı; Etkinlik Monitörü → Ağ sekmesinden bağlantıyı kontrol et.",
                 "Günlükler sekmesinde aynı dakikada güvenlik duvarı engeli oluşup oluşmadığına bak.",
@@ -160,9 +261,9 @@ def review_live_event(event):
             missing = (["Hedef IP adresinin hangi alan adına (DNS) karşılık geldiği"]
                        if endpoints else ["Hedef IP adresi / alan adı ve bağlantı portu"])
         else:
-            finding = (f"{iface} arayüzünde {seconds} saniye boyunca {rate} {direction} trafiği gözlendi "
-                       f"(taban çizgisi: {baseline}, {ratio}× artış). Anlık süreç dökümü yakalanamadığı için "
-                       "trafiği üreten uygulama doğrulanmalıdır.")
+            finding = (f"[{verdict['badge']} · {verdict['rule_id']}] {iface} arayüzünde {seconds} saniye boyunca "
+                       f"{rate} {direction} trafiği gözlendi (taban çizgisi: {baseline}, {ratio}× artış). "
+                       f"{verdict['reason']}")
             checks = [
                 "Etkinlik Monitörü → Ağ sekmesinden aynı dakikada yüksek veri gönderen veya alan uygulamayı kontrol et.",
                 "Planlı bir yazılım güncellemesi, bulut yedeklemesi veya büyük dosya aktarımı olup olmadığını doğrula.",
@@ -174,6 +275,7 @@ def review_live_event(event):
             ]
         return {
             "finding": finding,
+            "classification": verdict,
             "checks": checks,
             "additional_data_needed": missing,
             "sources": live_nist_sources("DE.CM-01"),

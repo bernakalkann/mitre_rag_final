@@ -7,12 +7,12 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=net-panel-1">
+  <link rel="stylesheet" href="/static/workspace.css?v=net-panel-3">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=2" defer></script>
-  <script src="/static/app.js?v=net-panel-2" defer></script>
+  <script src="/static/app.js?v=net-panel-3" defer></script>
   <script src="/static/account.js?v=mac-gunlugu-1" defer></script>
-  <script src="/static/live-evidence.js?v=net-panel-2" defer></script>
+  <script src="/static/live-evidence.js?v=net-panel-3" defer></script>
   <script src="/static/security-audit.js?v=p1-gunlukler-1" defer></script>
   <script src="/static/security-events.js?v=3" defer></script>
 </head>
@@ -307,8 +307,9 @@
           </article>
         </section>
         <section class="log-section" aria-labelledby="network-spikes-title">
-          <h3 id="network-spikes-title">Anormal ağ trafiği uyarıları</h3>
-          <p id="network-spikes-empty" class="muted">Henüz anormal ağ yükselişi kaydedilmedi. Hız testi veya büyük dosya aktarımı sırasında eşik aşılırsa burada görünür.</p>
+          <h3 id="network-spikes-title">Ağ trafiği olayları</h3>
+          <p class="muted"><strong>Normal:</strong> bilinen tarayıcı/sistem indirmesi · <strong>Uygulama:</strong> Antigravity, ChatGPT, VS Code vb. · <strong>İncele:</strong> komut satırı araçları, standart dışı port veya bilinmeyen süreç.</p>
+          <p id="network-spikes-empty" class="muted">Henüz kaydedilmiş yüksek ağ trafiği olayı yok.</p>
           <ul id="network-spikes" class="live-events"></ul>
         </section>
       </section>

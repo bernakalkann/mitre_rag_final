@@ -21,7 +21,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, fi
 
 from web.accounts import Account, SameOrigin, same_origin
 from web import mac_security_logs, security_audit, security_events
-from mitre_final import rag
+from mitre_final import rag, service
 
 ARCHIVE = Path(__file__).resolve().parent / "static" / "downloads" / "MITRE-RAG-Canli-Kanit-Mac.zip"
 LOOPBACK = {"127.0.0.1", "::1"}
@@ -358,7 +358,7 @@ def report(body: Report, request: Request, response: Response):
             event_id = str(spike.id)
             if event_id in seen:
                 continue
-            device.events.appendleft({
+            payload = {
                 "id": event_id,
                 "kind": "network_spike",
                 "direction": spike.direction,
@@ -370,7 +370,9 @@ def report(body: Report, request: Request, response: Response):
                 "top_processes": [proc.model_dump(mode="json") for proc in spike.top_processes],
                 "observed_at": spike.observed_at.isoformat(),
                 "received_at": datetime.now(timezone.utc).isoformat(),
-            })
+            }
+            payload["classification"] = service.classify_network_spike(payload)
+            device.events.appendleft(payload)
             seen.add(event_id)
 
 

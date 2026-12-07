@@ -146,3 +146,22 @@ class AnalysisServiceTests(unittest.TestCase):
         self.assertEqual(model.call_args.kwargs, {"network_spike": True})
         self.assertTrue(answer["checks"])
         self.attack.assert_not_called()
+
+    def test_network_spike_three_tier_classification(self):
+        cases = [
+            ("normal", "Normal", "NET-WEB-01",
+             {"direction": "download", "top_processes": [{"process": "com.apple.WebKit.Networking", "endpoints": ["23.214.12.5:443"]}]}),
+            ("app", "Uygulama", "NET-APP-01",
+             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "endpoints": ["142.251.157.13:443"]}]}),
+            ("app", "Uygulama", "NET-APP-01",
+             {"direction": "upload", "top_processes": [{"process": "ChatGPT", "endpoints": ["104.18.32.47:443"]}]}),
+            ("review", "İncele", "NET-PROC-01",
+             {"direction": "download", "top_processes": [{"process": "curl", "endpoints": ["104.16.132.229:443"]}]}),
+            ("review", "İncele", "NET-PORT-01",
+             {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "endpoints": ["198.51.100.4:4444"]}]}),
+            ("review", "İncele", "NET-EXFIL-01",
+             {"direction": "upload", "top_processes": [{"process": "unknown_daemon", "endpoints": ["203.0.113.5:443"]}]}),
+        ]
+        for level, badge, rule_id, event in cases:
+            result = service.classify_network_spike(event)
+            self.assertEqual((result["level"], result["badge"], result["rule_id"]), (level, badge, rule_id))

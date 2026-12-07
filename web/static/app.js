@@ -470,9 +470,11 @@ function liveNetworkObservation(event) {
   const rate = typeof formatNetworkRate === "function" ? formatNetworkRate(event.rate_bps) : `${event.rate_bps} B/s`;
   const baseline = typeof formatNetworkRate === "function" ? formatNetworkRate(event.baseline_bps) : `${event.baseline_bps} B/s`;
   const procNote = typeof networkSpikeProcesses === "function" ? networkSpikeProcesses(event) : "";
+  const cls = event.classification;
+  const verdict = cls ? `Karar ${cls.badge} (${cls.rule_id} · ${cls.category}). ` : "Karar İncele. ";
   return `Mac ajanı ${liveEventTime(event)} tarihinde ${event.interface} arayüzünde ${event.duration_seconds} saniye süren ${rate} ${dir} trafiği artışı bildirdi (taban çizgisi: ${baseline}, ${event.ratio}× artış). ` +
     (procNote ? `${procNote}. ` : "") +
-    "Karar İncele. Bu sürecin ve hedef bağlantıların beklenen bir işlem olup olmadığını değerlendir.";
+    verdict + "Bu sürecin ve hedef bağlantıların beklenen bir işlem olup olmadığını değerlendir.";
 }
 
 function liveAssessment(data) {

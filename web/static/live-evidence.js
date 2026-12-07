@@ -97,13 +97,18 @@ function networkSpikeDetail(event) {
 }
 
 function liveAlertLevel(change) {
-  if (change.kind === "network_spike") return "review";
+  if (change.kind === "network_spike") return change.classification?.level ?? "review";
   return change.comparison && liveComparisonDecision(change.comparison) === "İncele" ? "review" : "normal";
 }
 
+function liveAlertBadgeText(change) {
+  if (change.kind === "network_spike") return change.classification?.badge ?? "İncele";
+  return liveAlertLevel(change) === "review" ? "İncele" : "Normal";
+}
+
 function alertCountsLabel(counts) {
-  return [counts.review && `${counts.review} inceleme uyarısı`, counts.normal && `${counts.normal} normal uyarı`]
-    .filter(Boolean).join(", ");
+  return [counts.review && `${counts.review} inceleme uyarısı`, counts.app && `${counts.app} uygulama trafiği`,
+    counts.normal && `${counts.normal} normal uyarı`].filter(Boolean).join(", ");
 }
 
 function alertBadge(label, level) {
@@ -113,7 +118,7 @@ function alertBadge(label, level) {
 }
 
 function appendAlertCounts(node, counts) {
-  for (const level of ["review", "normal"]) {
+  for (const level of ["review", "app", "normal"]) {
     const count = counts[level];
     if (count) node.append(alertBadge(count > 99 ? "99+" : String(count), level));
   }
@@ -126,11 +131,12 @@ function showLatestLiveChange(change) {
   const decision = change?.comparison ? liveComparisonDecision(change.comparison) : "Dosya değişti";
   const launch = change?.kind === "app_launch";
   const spike = change?.kind === "network_spike";
-  const title = spike ? `İncele · ${networkSpikeTitle(change)}`
+  const title = spike ? `${liveAlertBadgeText(change)} · ${networkSpikeTitle(change)}`
     : launch ? `Normal · ${change.app_name} açıldı`
     : change ? `${decision} · ${change.filename}` : "Canlı uyarılar";
   const differences = liveChangeSummary(change?.comparison);
-  const detail = change ? [spike ? networkSpikeDetail(change) : launch ? "Uygulama açılışı" : differences,
+  const detail = change ? [spike ? [change.classification?.category, networkSpikeDetail(change)].filter(Boolean).join(" · ")
+    : launch ? "Uygulama açılışı" : differences,
     liveTime.format(new Date(change.observed_at ?? change.received_at))].filter(Boolean).join(" · ")
     : "Henüz canlı uyarı yok.";
   updateLiveLabel(byId("live-notice-title"), title);
@@ -152,7 +158,7 @@ function hideAppLaunchToast() {
 function showNewAppLaunches(events) {
   if (!liveSignature) return;
   const previousIds = new Set(recentLiveEvents.map(event => event.id));
-  const spikes = events.filter(event => event.kind === "network_spike" && !previousIds.has(event.id));
+  const spikes = events.filter(event => event.kind === "network_spike" && liveAlertLevel(event) === "review" && !previousIds.has(event.id));
   if (spikes.length) {
     const latest = spikes[0];
     toastAppId = null;
@@ -163,9 +169,10 @@ function showNewAppLaunches(events) {
     byId("app-launch-icon").replaceChildren(element("span", latest.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
     byId("app-launch-title").textContent = `İncele · ${networkSpikeTitle(latest)}`;
     byId("app-launch-time").textContent = [
+      latest.classification?.category,
       networkSpikeDetail(latest),
       liveTime.format(new Date(latest.observed_at ?? latest.received_at)),
-    ].join(" · ");
+    ].filter(Boolean).join(" · ");
     byId("app-launch-open").textContent = "İncelemeyi aç";
     return;
   }
@@ -348,10 +355,11 @@ function renderNetworkChart(history, telemetry) {
 
 function renderNetworkView() {
   const spikes = recentLiveEvents.filter(event => event.kind === "network_spike");
+  const reviewCount = spikes.filter(event => liveAlertLevel(event) === "review").length;
   const badge = byId("network-alert-badge");
-  badge.hidden = !spikes.length;
-  badge.title = spikes.length ? `${spikes.length} ağ uyarısı` : "";
-  updateLiveLabel(badge, spikes.length > 99 ? "99+" : spikes.length ? String(spikes.length) : "");
+  badge.hidden = !reviewCount;
+  badge.title = reviewCount ? `${reviewCount} incelenmeli ağ uyarısı` : "";
+  updateLiveLabel(badge, reviewCount > 99 ? "99+" : reviewCount ? String(reviewCount) : "");
 
   const t = liveTelemetry;
   const pill = byId("network-spike-pill");
@@ -404,12 +412,16 @@ function renderNetworkView() {
   byId("network-spikes-empty").hidden = Boolean(spikes.length);
   list.replaceChildren(...spikes.map(change => {
     const entry = element("li", undefined, "live-event");
-    entry.dataset.level = "review";
+    const level = liveAlertLevel(change);
+    const badgeLabel = liveAlertBadgeText(change);
+    entry.dataset.level = level;
     const details = element("div", undefined, "live-event-details");
     const name = element("strong", networkSpikeTitle(change));
-    name.append(alertBadge("İncele", "review"));
+    name.append(alertBadge(badgeLabel, level));
     const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
-    details.append(name, element("p", `Ağ trafiği anomalisi · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
+    const category = change.classification
+      ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi";
+    details.append(name, element("p", `${category} · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
     const summary = element("div", undefined, "live-event-summary");
     const visual = element("span", undefined, "event-app-icon");
     visual.setAttribute("aria-hidden", "true");
@@ -425,7 +437,7 @@ function renderLiveWorkspace() {
   const files = new Map(watchedFiles.map(file => [file.id, {...file, active: true}]));
   const apps = new Map(watchedApps.map(app => [app.bundle_id, {...app, active: true, count: 0}]));
   const countsByFile = new Map();
-  const total = {review: 0, normal: 0};
+  const total = {review: 0, app: 0, normal: 0};
   const fileTotal = {review: 0, normal: 0};
   const appTotal = {normal: 0};
   for (const event of recentLiveEvents) {
@@ -515,10 +527,11 @@ function renderLiveWorkspace() {
     const launch = change.kind === "app_launch";
     const spike = change.kind === "network_spike";
     const name = element("strong", spike ? networkSpikeTitle(change) : launch ? `${change.app_name} açıldı` : change.filename);
-    const badge = alertBadge(level === "review" ? "İncele" : "Normal", level);
+    const badge = alertBadge(liveAlertBadgeText(change), level);
     if (!readLiveEvents.has(change.id)) badge.setAttribute("aria-label", `${badge.textContent}, okunmamış`);
     name.append(badge);
-    const description = spike ? "Ağ trafiği anomalisi" : launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
+    const description = spike ? (change.classification ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi")
+      : launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
     const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
     details.append(name, element("p", `${description} · ${time}`, "muted"));
     const label = spike ? networkSpikeDetail(change) : liveChangeSummary(change.comparison);

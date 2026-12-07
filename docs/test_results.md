@@ -5,7 +5,7 @@
 **Ortam** macOS Apple Silicon, Python 3.12.13 (`$HOME/Desktop/projects/mitre-rag/.venv/bin/python`), 7 Aralık 2026.
 **Apple kaynak kataloğu** P0/P1, SHA-256 `5ef5905b94bb695c4b63f9fd5ff039cd7d8fc584f9bbcb6d6e3cb9f72a4da3c1`.
 
-- `python -m unittest discover -s tests -v` ile tam otomatik test paketi çalıştırıldı: **66/66 test geçti** (P0'daki 55 testten 66 teste yükseldi).
+- `python -m unittest discover -s tests -v` ile tam otomatik test paketi çalıştırıldı: **67/67 test geçti** (P0'daki 55 testten 67 teste yükseldi).
 - P1 kapsamında eklenen veya genişletilen otomatik testler şunları doğrular:
   - `tests/test_security_events.py` (7 test): `com.apple.alf` ve `com.apple.ALF.ApplicationFirewall` alt sistemlerinin toplanması, yineleyen kayıtların tekilleştirilmesi, 5 dakika içinde 3 engelleme/ret eşiğiyle `LOG-FW-01` ve `LOG-GK-01` kural tetiklemesi, cihaz ve hesap ayrımı, 30 günlük süre sonu temizliği, Türkçe günlük sorgu filtreleri, 30 saniyelik arka plan toplayıcısı, eşleştirme değişiminde yarım kalan okumanın reddi ve yalıtılmış demo akışı.
   - `tests/test_live_evidence.py`: 100 uygulamaya kadar envanter/simge aktarımı, artımlı yoklama ve anormal ağ trafiği bildirimi (`network_spike`) doğrulama/tekilleştirme/inceleme akışı.

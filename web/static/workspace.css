@@ -538,6 +538,14 @@ button.board-node-content:hover, button.board-node-content[aria-pressed="true"] 
   background: var(--alert-review-fill);
   border-inline-start-color: var(--alert-review-edge);
 }
+.live-event[data-level="app"], .live-banner[data-level="app"] {
+  background: color-mix(in srgb, #66578c 13%, var(--surface));
+  border-inline-start-color: #66578c;
+}
+.unread-alerts[data-level="app"] {
+  background: #66578c;
+  color: #fff;
+}
 .live-banner strong { font-size: 13px; }
 .live-banner div { min-width: 0; overflow-wrap: anywhere; }
 .live-banner p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
