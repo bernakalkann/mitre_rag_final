@@ -202,6 +202,7 @@ private struct Report: Encodable {
     let watchedFiles: [WatchedFile]
     let watchedApps: [AppLabel]?
     let appLaunches: [AppLaunch]?
+    let networkSpikes: [NetworkSpikeEvent]?
     let securityScan: SecurityScan?
 
     enum CodingKeys: String, CodingKey {
@@ -209,6 +210,7 @@ private struct Report: Encodable {
         case watchedFiles = "watched_files"
         case watchedApps = "watched_apps"
         case appLaunches = "app_launches"
+        case networkSpikes = "network_spikes"
         case securityScan = "security_scan"
     }
 }
@@ -242,6 +244,7 @@ private struct PairResponse: Decodable {
     let selectedAppLaunches: Bool?
     let maxWatchedApps: Int?
     let securityAudit: Bool?
+    let networkSpikes: Bool?
 
     enum CodingKeys: String, CodingKey {
         case token
@@ -250,6 +253,7 @@ private struct PairResponse: Decodable {
         case selectedAppLaunches = "selected_app_launches"
         case maxWatchedApps = "max_watched_apps"
         case securityAudit = "security_audit"
+        case networkSpikes = "network_spikes"
     }
 }
 
@@ -271,6 +275,7 @@ private final class Watcher: ObservableObject {
     private var task: Task<Void, Never>?
     private var pickingFiles = false
     private var pendingLaunches: [AppLaunch] = []
+    private var pendingNetworkSpikes: [NetworkSpikeEvent] = []
     private let appSelectionKey = "watchedApplicationPaths"
     private let baseURL = URL(string: "http://127.0.0.1:8503/api/live-evidence/")!
     private let session: URLSession
@@ -410,6 +415,11 @@ private final class Watcher: ObservableObject {
         task?.cancel()
     }
 
+    func enqueueNetworkSpike(_ spike: NetworkSpikeEvent) {
+        guard running, pendingNetworkSpikes.count < 50 else { return }
+        pendingNetworkSpikes.append(spike)
+    }
+
     private func monitor(connection: PairResponse) async {
         let workspace = NSWorkspace.shared.notificationCenter
         let appLimit = max(1, min(WatchedApp.maximumSelections, connection.maxWatchedApps ?? 20))
@@ -436,6 +446,7 @@ private final class Watcher: ObservableObject {
         defer {
             if let observer { workspace.removeObserver(observer) }
             pendingLaunches.removeAll()
+            pendingNetworkSpikes.removeAll()
             auditJob?.cancel()
         }
         var pending: [Change] = []
@@ -473,10 +484,16 @@ private final class Watcher: ObservableObject {
             }
 
             let launches = pendingLaunches
-            if !pending.isEmpty || !launches.isEmpty || pendingScan != nil || files != lastReported || ContinuousClock.now >= nextHeartbeat {
+            let spikes = connection.networkSpikes == true ? pendingNetworkSpikes : []
+            if connection.networkSpikes != true && !pendingNetworkSpikes.isEmpty {
+                pendingNetworkSpikes.removeAll()
+            }
+            if !pending.isEmpty || !launches.isEmpty || !spikes.isEmpty || pendingScan != nil || files != lastReported || ContinuousClock.now >= nextHeartbeat {
                 do {
                     let report = Report(changes: pending, watchedFiles: files, watchedApps: appInventory,
-                                        appLaunches: launches.isEmpty ? nil : launches, securityScan: pendingScan)
+                                        appLaunches: launches.isEmpty ? nil : launches,
+                                        networkSpikes: spikes.isEmpty ? nil : spikes,
+                                        securityScan: pendingScan)
                     let (_, response) = try await post("report", report, token: connection.token)
                     appInventory = nil
                     if auditsMac {
@@ -489,6 +506,7 @@ private final class Watcher: ObservableObject {
                     }
                     pending.removeAll()
                     pendingLaunches.removeFirst(launches.count)
+                    pendingNetworkSpikes.removeFirst(spikes.count)
                     lastReported = files
                     nextHeartbeat = .now.advanced(by: .seconds(3))
                 } catch PanelError.invalidToken {
@@ -545,6 +563,9 @@ private final class LiveEvidenceDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        metrics.onNetworkSpike = { [weak watcher] spike in
+            watcher?.enqueueNetworkSpike(spike)
+        }
         launched = true
         showRequestedPicker()
     }
@@ -730,9 +751,16 @@ private struct MenuBarLabelView: View {
     @ObservedObject var watcher: Watcher
     @ObservedObject var metrics: SystemMetricsMonitor
 
+    private var symbolName: String {
+        if metrics.snapshot.activeSpikeDirection != nil {
+            return "exclamationmark.shield.fill"
+        }
+        return watcher.running ? "shield.lefthalf.filled" : "shield"
+    }
+
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: watcher.running ? "shield.lefthalf.filled" : "shield")
+            Image(systemName: symbolName)
             if metrics.showMemoryInMenuBar, !metrics.snapshot.menuBarMemoryShort.isEmpty {
                 Text(metrics.snapshot.menuBarMemoryShort)
                     .monospacedDigit()
@@ -833,6 +861,22 @@ private struct MenuBarPopoverView: View {
                     detail: nil,
                     percent: metrics.snapshot.diskUsedPercent
                 )
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Ağ").font(.caption).foregroundStyle(.secondary)
+                    if let dir = metrics.snapshot.activeSpikeDirection {
+                        Text(dir == "upload" ? "Yüksek yükleme" : "Yüksek indirme")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.red, in: Capsule())
+                    }
+                    Spacer()
+                    Text(metrics.snapshot.networkSummary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(metrics.snapshot.activeSpikeDirection != nil ? .red : .primary)
+                        .monospacedDigit()
+                }
                 HStack {
                     Text("Termal durum").font(.caption).foregroundStyle(.secondary)
                     Spacer()

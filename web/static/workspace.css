@@ -552,6 +552,10 @@ button.board-node-content:hover, button.board-node-content[aria-pressed="true"] 
   background: var(--alert-normal-fill);
   box-shadow: 0 8px 24px #0003;
 }
+.app-launch-toast[data-level="review"] {
+  border-color: var(--alert-review-edge);
+  background: var(--alert-review-fill);
+}
 .app-launch-toast p { margin: 3px 0 0; }
 .app-launch-toast .app-launch-actions { margin-top: 8px; }
 .app-launch-actions { display: flex; flex-wrap: wrap; gap: 6px; }

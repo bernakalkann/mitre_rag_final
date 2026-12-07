@@ -208,3 +208,43 @@ class LiveEvidenceTests(unittest.TestCase):
         self.client.delete(self.path + "/device")
         cleared = self.client.get(self.path, params={"app_inventory": revision}).json()
         self.assertEqual(cleared["watched_apps"], [])
+
+    def test_network_spike_report_deduplicates_validates_and_reviews(self):
+        self.log_in("network@example.test")
+        code = self.client.post(self.path + "/code").json()["code"]
+        pair = self.client.post(self.path + "/pair", json={"code": code}).json()
+        self.assertTrue(pair["network_spikes"])
+        headers = {"Authorization": "Bearer " + pair["token"]}
+        spike = {
+            "id": str(uuid4()),
+            "observed_at": "2026-12-07T16:55:00Z",
+            "direction": "upload",
+            "rate_bps": 4_200_000,
+            "baseline_bps": 200_000,
+            "ratio": 21.0,
+            "duration_seconds": 3,
+            "interface": "en0",
+        }
+        report_path = self.path + "/report"
+        self.assertEqual(self.client.post(report_path, json={"network_spikes": [spike, spike]}, headers=headers).status_code, 204)
+        self.assertEqual(self.client.post(report_path, json={"network_spikes": [spike]}, headers=headers).status_code, 204)
+        events = self.client.get(self.path).json()["events"]
+        self.assertEqual(len(events), 1)
+        stored = events[0]
+        self.assertEqual(stored["kind"], "network_spike")
+        self.assertEqual(stored["direction"], "upload")
+        self.assertEqual(stored["rate_bps"], 4_200_000)
+        self.assertEqual(stored["interface"], "en0")
+
+        review = self.client.post("/api/review/live", json=stored)
+        self.assertEqual(review.status_code, 200, review.text)
+        body = review.json()
+        self.assertIn("4,2 MB/s", body["finding"])
+        self.assertIn("saldırı kanıtı değildir", body["finding"])
+        self.assertEqual([item["nist_id"] for item in body["sources"]], ["DE.CM-01"])
+        self.assertTrue(body["checks"])
+
+        bad = {**spike, "id": str(uuid4()), "direction": "lateral"}
+        self.assertEqual(self.client.post(report_path, json={"network_spikes": [bad]}, headers=headers).status_code, 422)
+        bad_rate = {**spike, "id": str(uuid4()), "rate_bps": 0}
+        self.assertEqual(self.client.post(report_path, json={"network_spikes": [bad_rate]}, headers=headers).status_code, 422)

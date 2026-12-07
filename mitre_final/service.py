@@ -122,10 +122,41 @@ def live_nist_sources(*ids):
         raise rag.RagError("Canlı olay incelemesi için NIST kaydı yüklenemedi.") from exc
 
 
+def _format_rate_tr(bps):
+    if bps >= 1_000_000:
+        return f"{bps / 1_000_000:.1f}".replace(".", ",") + " MB/s"
+    if bps >= 1_000:
+        return f"{bps / 1_000:.0f} KB/s"
+    return f"{int(bps)} B/s"
+
+
 def review_live_event(event):
     if event.get("kind") == "app_launch":
         return {"finding": f"{event['app_name']} açıldı. Kaydedilen davranış uygulama açılışıyla sınırlı.",
                 "checks": [], "sources": [], "additional_data_needed": []}
+
+    if event.get("kind") == "network_spike":
+        direction = "yükleme (upload)" if event["direction"] == "upload" else "indirme (download)"
+        rate = _format_rate_tr(event["rate_bps"])
+        baseline = _format_rate_tr(event["baseline_bps"])
+        ratio = f"{event['ratio']:.1f}".replace(".", ",")
+        iface = event["interface"]
+        seconds = event["duration_seconds"]
+        return {
+            "finding": (f"{iface} arayüzünde {seconds} saniye boyunca {rate} {direction} trafiği gözlendi "
+                        f"(taban çizgisi: {baseline}, {ratio}× artış). Bu artış tek başına saldırı kanıtı değildir; "
+                        "büyük bir yedekleme, senkronizasyon, video akışı veya yazılım güncellemesi de olabilir."),
+            "checks": [
+                "Etkinlik Monitörü → Ağ sekmesinden aynı dakikada yüksek veri gönderen veya alan uygulamayı kontrol et.",
+                "Planlı bir yazılım güncellemesi, bulut yedeklemesi veya büyük dosya aktarımı olup olmadığını doğrula.",
+                "Günlükler sekmesinde aynı zaman aralığında güvenlik duvarı engeli oluşup oluşmadığını incele.",
+            ],
+            "additional_data_needed": [
+                "Trafiği üreten süreç (process) adı ve PID bilgisi",
+                "Hedef IP adresi veya alan adı ile bağlantı portu",
+            ],
+            "sources": live_nist_sources("DE.CM-01"),
+        }
 
     changes = (event.get("comparison") or {}).get("changes", [])
     audit = next((change for change in changes if change["key"] == "audit_enabled"
@@ -160,7 +191,8 @@ def answer_live_file(incident, question, history, *, event=None):
         return _generate_followup(incident, question, history, live_nist_sources("PR.PS-04"), live_file=True)
 
     review = review_live_event(event)
-    default_scope = "DE.CM-09" if event.get("kind") == "app_launch" else "PR.PS-04"
+    default_scope = ("DE.CM-01" if event.get("kind") == "network_spike"
+                     else "DE.CM-09" if event.get("kind") == "app_launch" else "PR.PS-04")
     sources = review["sources"] or live_nist_sources(default_scope)
     context = json.dumps({"observation": event, "finding": review["finding"],
                           "verification_steps": review["checks"],

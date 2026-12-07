@@ -437,6 +437,8 @@ function analyzeLiveChange(change, comparison = null) {
   liveDraft = {...change};
   if (change.kind === "app_launch") {
     incident.value = liveLaunchObservation(change);
+  } else if (change.kind === "network_spike") {
+    incident.value = liveNetworkObservation(change);
   } else {
     if (comparison) liveDraft.comparison = comparison;
     incident.value = `Yerel macOS izleyicisi, izlenmek üzere seçilen "${change.filename}" dosyasının ` +
@@ -461,9 +463,17 @@ function liveLaunchObservation(event) {
   return `Mac ajanı ${event.app_name} (${event.bundle_id}) uygulamasının ${liveEventTime(event)} tarihinde açıldığını kaydetti. Karar Normal. Kaydedilen davranış uygulama açılışıyla sınırlı.`;
 }
 
+function liveNetworkObservation(event) {
+  const dir = event.direction === "upload" ? "yükleme (upload)" : "indirme (download)";
+  const rate = typeof formatNetworkRate === "function" ? formatNetworkRate(event.rate_bps) : `${event.rate_bps} B/s`;
+  const baseline = typeof formatNetworkRate === "function" ? formatNetworkRate(event.baseline_bps) : `${event.baseline_bps} B/s`;
+  return `Mac ajanı ${liveEventTime(event)} tarihinde ${event.interface} arayüzünde ${event.duration_seconds} saniye süren ${rate} ${dir} trafiği artışı bildirdi (taban çizgisi: ${baseline}, ${event.ratio}× artış). Karar İncele. Bu kayıt trafiği üreten süreci veya hedef adresi içermez; saldırı kanıtı değildir.`;
+}
+
 function liveAssessment(data) {
   const event = data.export.live_evidence;
   if (event?.kind === "app_launch") return liveLaunchObservation(event);
+  if (event?.kind === "network_spike") return liveNetworkObservation(event);
   if (event?.comparison) {
     const origin = event.comparison.origin === "mac_agent"
       ? "Önceki ve güncel değerler Mac ajanı tarafından dosyadan okundu."
@@ -514,6 +524,7 @@ function followupEvidence(data) {
   const {query, live_evidence: event} = data.export;
   if (!event) return query;
   if (event.kind === "app_launch") return liveLaunchObservation(event);
+  if (event.kind === "network_spike") return liveNetworkObservation(event);
   const comparison = event.comparison;
   if (!comparison) return query + "\nGözlemin kapsamı: dosya içeriğinin değişmesi. Değişen değerler ve değişikliği yapan kullanıcı veya süreç bilinmiyor.";
   const fields = comparison.changes.map(({key, before, after}) => `${key}: ${before} → ${after}`).join(", ");

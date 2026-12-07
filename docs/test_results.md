@@ -5,13 +5,13 @@
 **Ortam** macOS Apple Silicon, Python 3.12.13 (`$HOME/Desktop/projects/mitre-rag/.venv/bin/python`), 7 Aralık 2026.
 **Apple kaynak kataloğu** P0/P1, SHA-256 `5ef5905b94bb695c4b63f9fd5ff039cd7d8fc584f9bbcb6d6e3cb9f72a4da3c1`.
 
-- `python -m unittest discover -s tests -v` ile tam otomatik test paketi çalıştırıldı: **64/64 test geçti** (P0'daki 55 testten 64 teste yükseldi).
+- `python -m unittest discover -s tests -v` ile tam otomatik test paketi çalıştırıldı: **66/66 test geçti** (P0'daki 55 testten 66 teste yükseldi).
 - P1 kapsamında eklenen veya genişletilen otomatik testler şunları doğrular:
   - `tests/test_security_events.py` (7 test): `com.apple.alf` ve `com.apple.ALF.ApplicationFirewall` alt sistemlerinin toplanması, yineleyen kayıtların tekilleştirilmesi, 5 dakika içinde 3 engelleme/ret eşiğiyle `LOG-FW-01` ve `LOG-GK-01` kural tetiklemesi, cihaz ve hesap ayrımı, 30 günlük süre sonu temizliği, Türkçe günlük sorgu filtreleri, 30 saniyelik arka plan toplayıcısı, eşleştirme değişiminde yarım kalan okumanın reddi ve yalıtılmış demo akışı.
-  - `tests/test_live_evidence.py`: 100 uygulamaya kadar envanter/simge aktarımı ve artımlı yoklama.
+  - `tests/test_live_evidence.py`: 100 uygulamaya kadar envanter/simge aktarımı, artımlı yoklama ve anormal ağ trafiği bildirimi (`network_spike`) doğrulama/tekilleştirme/inceleme akışı.
   - `tests/test_security_audit.py`: Günlük okumanın eşleştirilmiş ve denetimi açık cihaz gerektirmesi, boş kayıt ile okuma hatası ayrımı.
-  - `tests/test_service.py`: Canlı dosya, uygulama ve günlük incelemelerinde kaynak doğrulamalı Ollama çağrısı ve hata yönetimi.
-- Ön yüz JavaScript dosyaları (`web/static/*.js`) `node --check` sözdizimi kontrolünden geçti. Mac ajanı (`desktop/LiveEvidence.swift`, `desktop/SecurityAudit.swift`, `desktop/SystemMetrics.swift`, v1.14) `sh scripts/build_mac_companion.sh` ile hatasız derlenip yerel imzalandı; menü çubuğu canlı telemetri penceresi gerçek macOS üzerinde açılıp doğrulandı.
+  - `tests/test_service.py`: Canlı dosya, uygulama, ağ trafiği artışı (`DE.CM-01`) ve günlük incelemelerinde kaynak doğrulamalı Ollama çağrısı ve hata yönetimi.
+- Ön yüz JavaScript dosyaları (`web/static/*.js`) `node --check` sözdizimi kontrolünden geçti. Mac ajanı (`desktop/LiveEvidence.swift`, `desktop/SecurityAudit.swift`, `desktop/SystemMetrics.swift`, v1.15) `sh scripts/build_mac_companion.sh` ile hatasız derlenip yerel imzalandı.
 - **Kapsam notu:** Otomatik testler deterministik regresyon doğrulaması için örnek/sentetik günlük kayıtları ve taklit edilmiş (stub) model yanıtları kullanır; bu testler gerçek model doğruluk ölçümü kanıtı değildir. Gerçek macOS güvenlik duvarı kayıtlarıyla `LOG-FW-01` uyarısı, dayanak kayıtlarının gösterimi ve yerel Ollama (`qwen3:8b`) incelemesi P1 canlı doğrulama oturumunda tamamlanmıştır (`README.md`, `docs/development_plan.md`).
 
 ## P0 doğrulama sonuçları

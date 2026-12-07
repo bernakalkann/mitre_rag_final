@@ -111,6 +111,17 @@ class AppLaunch(AppLabel):
     observed_at: AwareDatetime
 
 
+class NetworkSpike(BaseModel):
+    id: UUID
+    observed_at: AwareDatetime
+    direction: Literal["upload", "download"]
+    rate_bps: int = Field(ge=1, le=100_000_000_000)
+    baseline_bps: int = Field(ge=0, le=100_000_000_000)
+    ratio: float = Field(ge=1.0, le=100_000.0)
+    duration_seconds: int = Field(ge=1, le=3600)
+    interface: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+
+
 class WatchedApp(AppLabel):
     icon_png: str | None = Field(default=None, max_length=40_000)
 
@@ -136,6 +147,7 @@ class Report(BaseModel):
     watched_files: list[WatchedFile] | None = Field(default=None, max_length=MAX_WATCHED_FILES)
     watched_apps: list[WatchedApp] | None = Field(default=None, max_length=MAX_WATCHED_APPS)
     app_launches: list[AppLaunch] = Field(default_factory=list, max_length=EVENT_LIMIT)
+    network_spikes: list[NetworkSpike] = Field(default_factory=list, max_length=50)
     security_scan: security_audit.Scan | None = None
 
 
@@ -231,7 +243,8 @@ def pair(body: PairRequest, request: Request, response: Response):
             device.events = previous.events
         state.devices[account_id] = device
     return {"token": token, "demo_comparison": True, "multi_file": True, "app_launches": True,
-            "selected_app_launches": True, "max_watched_apps": MAX_WATCHED_APPS, "security_audit": True}
+            "selected_app_launches": True, "max_watched_apps": MAX_WATCHED_APPS, "security_audit": True,
+            "network_spikes": True}
 
 
 @router.post("/report", status_code=204, dependencies=[Depends(same_origin)])
@@ -294,6 +307,23 @@ def report(body: Report, request: Request, response: Response):
                 "app_name": launch.display_name(),
                 "bundle_id": launch.bundle_id,
                 "observed_at": launch.observed_at.isoformat(),
+                "received_at": datetime.now(timezone.utc).isoformat(),
+            })
+            seen.add(event_id)
+        for spike in body.network_spikes:
+            event_id = str(spike.id)
+            if event_id in seen:
+                continue
+            device.events.appendleft({
+                "id": event_id,
+                "kind": "network_spike",
+                "direction": spike.direction,
+                "rate_bps": spike.rate_bps,
+                "baseline_bps": spike.baseline_bps,
+                "ratio": round(spike.ratio, 1),
+                "duration_seconds": spike.duration_seconds,
+                "interface": spike.interface,
+                "observed_at": spike.observed_at.isoformat(),
                 "received_at": datetime.now(timezone.utc).isoformat(),
             })
             seen.add(event_id)

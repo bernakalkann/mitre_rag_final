@@ -90,8 +90,12 @@ class LiveAppEvent(live_evidence.AppLaunch):
     app_name: str = Field(min_length=1, max_length=100)
 
 
+class LiveNetworkSpikeEvent(live_evidence.NetworkSpike):
+    kind: Literal["network_spike"]
+
+
 class LiveQuestionRequest(QuestionRequest):
-    event: LiveFileEvent | LiveAppEvent | None = None
+    event: LiveFileEvent | LiveAppEvent | LiveNetworkSpikeEvent | None = None
 
 
 @app.get("/", include_in_schema=False)
@@ -128,7 +132,7 @@ def ask(body: QuestionRequest):
 
 
 @app.post("/api/review/live")
-def review_live(event: LiveFileEvent | LiveAppEvent):
+def review_live(event: LiveFileEvent | LiveAppEvent | LiveNetworkSpikeEvent):
     try:
         return service.review_live_event(event.model_dump(mode="json"))
     except rag.RagError as exc:

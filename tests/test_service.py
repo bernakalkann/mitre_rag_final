@@ -112,3 +112,26 @@ class AnalysisServiceTests(unittest.TestCase):
                 self.assertEqual(model.call_args.kwargs, {"live_file": True})
             self.assertEqual(model.call_count, 2)
         self.attack.assert_not_called()
+
+    def test_network_spike_review_uses_nist_network_monitoring_source(self):
+        event = {
+            "kind": "network_spike",
+            "direction": "download",
+            "rate_bps": 8_500_000,
+            "baseline_bps": 500_000,
+            "ratio": 17.0,
+            "duration_seconds": 3,
+            "interface": "en0",
+        }
+        review = service.review_live_event(event)
+        self.assertIn("8,5 MB/s", review["finding"])
+        self.assertEqual([item["nist_id"] for item in review["sources"]], ["DE.CM-01"])
+        reply = {"summary": "Ağ artışı gözlendi; süreç kaydı olmadan saldırı denemez.", "matches": [],
+                 "additional_data_needed": ["Trafiği üreten süreç adı."]}
+        with patch("mitre_final.rag.LocalOllama.answer_question",
+                   return_value=(reply, {"model": "test-model"})) as model:
+            answer = service.answer_live_file("Ağ artışı", "Neyi kontrol etmeliyim?", [], event=event)
+        self.assertEqual(answer["model"], "test-model")
+        self.assertEqual([item["nist_id"] for item in model.call_args.args[3]], ["DE.CM-01"])
+        self.assertTrue(answer["checks"])
+        self.attack.assert_not_called()

@@ -19,6 +19,7 @@ let readLiveEvents = new Set();
 let livePoll = null;
 let latestChange = null;
 let toastAppId = null;
+let toastEvent = null;
 
 function clearLiveEvidence() {
   livePoll?.abort();
@@ -63,7 +64,25 @@ function liveChangeSummary(comparison) {
     `${names[key] ?? key}: ${value(before)} → ${value(after)}`).join(", ");
 }
 
+function formatNetworkRate(bps) {
+  if (bps >= 1_000_000) return `${new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 1}).format(bps / 1_000_000)} MB/s`;
+  if (bps >= 1_000) return `${Math.round(bps / 1_000)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
+
+function networkSpikeTitle(event) {
+  const label = event.direction === "upload" ? "Anormal yükleme trafiği" : "Anormal indirme trafiği";
+  return `${label} (${formatNetworkRate(event.rate_bps)})`;
+}
+
+function networkSpikeDetail(event) {
+  const ratio = new Intl.NumberFormat("tr-TR", {maximumFractionDigits: 1}).format(event.ratio);
+  return [`Tabanın ${ratio}× katı (taban ${formatNetworkRate(event.baseline_bps)})`,
+    event.interface, `${event.duration_seconds} sn`].filter(Boolean).join(" · ");
+}
+
 function liveAlertLevel(change) {
+  if (change.kind === "network_spike") return "review";
   return change.comparison && liveComparisonDecision(change.comparison) === "İncele" ? "review" : "normal";
 }
 
@@ -91,10 +110,12 @@ function showLatestLiveChange(change) {
   byId("live-banner").dataset.level = change ? liveAlertLevel(change) : "empty";
   const decision = change?.comparison ? liveComparisonDecision(change.comparison) : "Dosya değişti";
   const launch = change?.kind === "app_launch";
-  const title = launch ? `Normal · ${change.app_name} açıldı`
+  const spike = change?.kind === "network_spike";
+  const title = spike ? `İncele · ${networkSpikeTitle(change)}`
+    : launch ? `Normal · ${change.app_name} açıldı`
     : change ? `${decision} · ${change.filename}` : "Canlı uyarılar";
   const differences = liveChangeSummary(change?.comparison);
-  const detail = change ? [launch ? "Uygulama açılışı" : differences,
+  const detail = change ? [spike ? networkSpikeDetail(change) : launch ? "Uygulama açılışı" : differences,
     liveTime.format(new Date(change.observed_at ?? change.received_at))].filter(Boolean).join(" · ")
     : "Henüz canlı uyarı yok.";
   updateLiveLabel(byId("live-notice-title"), title);
@@ -103,31 +124,56 @@ function showLatestLiveChange(change) {
 
 function hideAppLaunchToast() {
   toastAppId = null;
-  byId("app-launch-toast").hidden = true;
+  toastEvent = null;
+  const toast = byId("app-launch-toast");
+  toast.hidden = true;
+  delete toast.dataset.level;
   byId("app-launch-icon").replaceChildren();
   byId("app-launch-title").textContent = "";
   byId("app-launch-time").textContent = "";
+  byId("app-launch-open").textContent = "Açılış kaydını göster";
 }
 
 function showNewAppLaunches(events) {
   if (!liveSignature) return;
   const previousIds = new Set(recentLiveEvents.map(event => event.id));
+  const spikes = events.filter(event => event.kind === "network_spike" && !previousIds.has(event.id));
+  if (spikes.length) {
+    const latest = spikes[0];
+    toastAppId = null;
+    toastEvent = latest;
+    const toast = byId("app-launch-toast");
+    toast.dataset.level = "review";
+    toast.hidden = false;
+    byId("app-launch-icon").replaceChildren(element("span", latest.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
+    byId("app-launch-title").textContent = `İncele · ${networkSpikeTitle(latest)}`;
+    byId("app-launch-time").textContent = [
+      networkSpikeDetail(latest),
+      liveTime.format(new Date(latest.observed_at ?? latest.received_at)),
+    ].join(" · ");
+    byId("app-launch-open").textContent = "İncelemeyi aç";
+    return;
+  }
   const launches = events.filter(event => event.kind === "app_launch" && !previousIds.has(event.id));
   if (!launches.length) return;
   const latest = launches[0];
+  toastEvent = null;
   toastAppId = latest.bundle_id;
   const app = watchedApps.find(item => item.bundle_id === toastAppId);
+  const toast = byId("app-launch-toast");
+  toast.dataset.level = "normal";
   byId("app-launch-icon").replaceChildren(appIcon(latest.app_name, app?.icon_png, latest.bundle_id));
-  byId("app-launch-toast").hidden = false;
+  toast.hidden = false;
   byId("app-launch-title").textContent = `Normal · ${latest.app_name} açıldı`;
   byId("app-launch-time").textContent = [
     liveTime.format(new Date(latest.observed_at ?? latest.received_at)),
     launches.length > 1 && `${launches.length} yeni açılış kaydı`,
   ].filter(Boolean).join(" · ");
+  byId("app-launch-open").textContent = "Açılış kaydını göster";
 }
 
 function liveFileKey(change) {
-  if (change.kind === "app_launch") return null;
+  if (change.kind === "app_launch" || change.kind === "network_spike") return null;
   return change.file_id ?? `legacy:${change.filename}`;
 }
 
@@ -213,6 +259,9 @@ function renderLiveWorkspace() {
     const key = liveFileKey(event);
     const level = liveAlertLevel(event);
     total[level]++;
+    if (event.kind === "network_spike") {
+      continue;
+    }
     if (key === null) {
       const app = apps.get(event.bundle_id) ?? {...event, active: false, count: 0};
       app.count++;
@@ -274,7 +323,7 @@ function renderLiveWorkspace() {
   let heading = "Tüm uyarılar";
   let empty = "Henüz uyarı yok.";
   if (scope === "files") {
-    matching = matching.filter(event => event.kind !== "app_launch" && (!activeLiveFile || liveFileKey(event) === activeLiveFile));
+    matching = matching.filter(event => event.kind !== "app_launch" && event.kind !== "network_spike" && (!activeLiveFile || liveFileKey(event) === activeLiveFile));
     heading = activeLiveFile ? fileOptions.find(file => file.id === activeLiveFile).displayName + " değişiklikleri" : "Dosya değişiklikleri";
     empty = "Henüz dosya değişikliği kaydı yok.";
   } else if (scope === "apps") {
@@ -291,20 +340,26 @@ function renderLiveWorkspace() {
     entry.dataset.level = level;
     const details = element("div", undefined, "live-event-details");
     const launch = change.kind === "app_launch";
-    const name = element("strong", launch ? `${change.app_name} açıldı` : change.filename);
+    const spike = change.kind === "network_spike";
+    const name = element("strong", spike ? networkSpikeTitle(change) : launch ? `${change.app_name} açıldı` : change.filename);
     const badge = alertBadge(level === "review" ? "İncele" : "Normal", level);
     if (!readLiveEvents.has(change.id)) badge.setAttribute("aria-label", `${badge.textContent}, okunmamış`);
     name.append(badge);
-    const description = launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
+    const description = spike ? "Ağ trafiği anomalisi" : launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
     const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
     details.append(name, element("p", `${description} · ${time}`, "muted"));
-    const label = liveChangeSummary(change.comparison);
+    const label = spike ? networkSpikeDetail(change) : liveChangeSummary(change.comparison);
     if (label) details.append(element("p", label));
     const summary = element("div", undefined, "live-event-summary");
     if (launch) {
       const visual = element("span", undefined, "event-app-icon");
       visual.setAttribute("aria-hidden", "true");
       visual.append(appIcon(change.app_name, apps.get(change.bundle_id)?.icon_png, change.bundle_id));
+      summary.append(visual);
+    } else if (spike) {
+      const visual = element("span", undefined, "event-app-icon");
+      visual.setAttribute("aria-hidden", "true");
+      visual.append(element("span", change.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
       summary.append(visual);
     }
     summary.append(details);
@@ -385,6 +440,12 @@ byId("live-alert-button").addEventListener("click", () => {
   heading.scrollIntoView({block: "nearest"});
 });
 byId("app-launch-open").addEventListener("click", () => {
+  if (toastEvent) {
+    const event = toastEvent;
+    hideAppLaunchToast();
+    openLiveReview(event);
+    return;
+  }
   activeLiveApp = toastAppId;
   hideAppLaunchToast();
   openView("apps");

@@ -1,6 +1,28 @@
 import Darwin
 import Foundation
 
+struct NetworkSpikeEvent: Encodable, Identifiable {
+    let id: UUID
+    let observedAt: Date
+    let direction: String
+    let rateBps: Int64
+    let baselineBps: Int64
+    let ratio: Double
+    let durationSeconds: Int
+    let interfaceName: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case observedAt = "observed_at"
+        case direction
+        case rateBps = "rate_bps"
+        case baselineBps = "baseline_bps"
+        case ratio
+        case durationSeconds = "duration_seconds"
+        case interfaceName = "interface"
+    }
+}
+
 struct SystemSnapshot {
     enum ThermalLevel {
         case normal
@@ -15,6 +37,10 @@ struct SystemSnapshot {
     let diskAvailableBytes: Int64?
     let diskTotalBytes: Int64?
     let diskUsedPercent: Double?
+    let networkRxBps: Double?
+    let networkTxBps: Double?
+    let networkInterface: String?
+    let activeSpikeDirection: String?
     let thermalLabel: String
     let thermalLevel: ThermalLevel
     let uptimeLabel: String
@@ -47,9 +73,24 @@ struct SystemSnapshot {
         return String(format: "%.0f GB boş / %.0f GB", Double(available) / gb, Double(total) / gb)
     }
 
+    var networkSummary: String {
+        guard let rx = networkRxBps, let tx = networkTxBps else { return "Ölçülüyor…" }
+        return "↓ \(Self.formatRate(rx)) · ↑ \(Self.formatRate(tx))"
+    }
+
     var menuBarMemoryShort: String {
         guard let pct = memoryPercent else { return "" }
         return "\(Int(pct.rounded()))%"
+    }
+
+    static func formatRate(_ bps: Double) -> String {
+        if bps >= 1_000_000 {
+            return String(format: "%.1f MB/s", bps / 1_000_000.0)
+        }
+        if bps >= 1_000 {
+            return String(format: "%.0f KB/s", bps / 1_000.0)
+        }
+        return "0 KB/s"
     }
 }
 
@@ -58,9 +99,195 @@ private struct CPUTicks {
     let system: UInt64
     let idle: UInt64
     let nice: UInt64
+}
 
-    var active: UInt64 { user + system + nice }
-    var total: UInt64 { user + system + nice + idle }
+private struct InterfaceCounters {
+    let rx: UInt32
+    let tx: UInt32
+}
+
+private struct NetworkSpikeDetector {
+    static let windowSize = 60
+    static let minWarmupSamples = 5
+    static let sustainedSeconds = 3
+    static let baselineMultiplier = 3.0
+    static let uploadFloorBps = 1_000_000.0     // 1.0 MB/s
+    static let downloadFloorBps = 5_000_000.0   // 5.0 MB/s
+    static let cooldownSeconds: TimeInterval = 60
+    static let highlightSeconds: TimeInterval = 12
+
+    private var previousCounters: [String: InterfaceCounters] = [:]
+    private var previousSampleDate: Date?
+    private var rxHistory: [Double] = []
+    private var txHistory: [Double] = []
+    private var uploadStreak = 0
+    private var downloadStreak = 0
+    private var lastUploadAlert: Date?
+    private var lastDownloadAlert: Date?
+    private var lastHighlightDirection: String?
+    private var lastHighlightUntil: Date?
+
+    mutating func sample(now: Date = Date()) -> (rxBps: Double?, txBps: Double?, primaryInterface: String?, activeDirection: String?, spikes: [NetworkSpikeEvent]) {
+        let current = Self.readCounters()
+        defer {
+            previousCounters = current
+            previousSampleDate = now
+        }
+        guard let prevDate = previousSampleDate else {
+            return (nil, nil, current.keys.sorted().first, nil, [])
+        }
+        let elapsed = now.timeIntervalSince(prevDate)
+        guard elapsed >= 0.25 else {
+            return (nil, nil, current.keys.sorted().first, activeHighlight(at: now), [])
+        }
+
+        var totalRxDelta: UInt64 = 0
+        var totalTxDelta: UInt64 = 0
+        var busiestInterface = "en0"
+        var busiestBytes: UInt64 = 0
+
+        for (name, nowCounts) in current {
+            guard let prevCounts = previousCounters[name] else { continue }
+            let rxDelta = Self.delta32(previous: prevCounts.rx, current: nowCounts.rx)
+            let txDelta = Self.delta32(previous: prevCounts.tx, current: nowCounts.tx)
+            totalRxDelta += rxDelta
+            totalTxDelta += txDelta
+            let combined = rxDelta + txDelta
+            if combined >= busiestBytes {
+                busiestBytes = combined
+                busiestInterface = name
+            }
+        }
+        if busiestBytes == 0, let fallback = current.keys.sorted().first {
+            busiestInterface = fallback
+        }
+
+        let rxBps = Double(totalRxDelta) / elapsed
+        let txBps = Double(totalTxDelta) / elapsed
+
+        var emitted: [NetworkSpikeEvent] = []
+        let uploadBase = average(txHistory)
+        let downloadBase = average(rxHistory)
+
+        let uploadHigh = txHistory.count >= Self.minWarmupSamples
+            && txBps >= Self.uploadFloorBps
+            && txBps >= uploadBase * Self.baselineMultiplier
+        if uploadHigh {
+            uploadStreak += 1
+            if uploadStreak >= Self.sustainedSeconds, canAlert(last: lastUploadAlert, now: now) {
+                lastUploadAlert = now
+                lastHighlightDirection = "upload"
+                lastHighlightUntil = now.addingTimeInterval(Self.highlightSeconds)
+                let ratio = Self.computeRatio(rate: txBps, baseline: uploadBase)
+                emitted.append(NetworkSpikeEvent(
+                    id: UUID(),
+                    observedAt: now,
+                    direction: "upload",
+                    rateBps: Int64(txBps.rounded()),
+                    baselineBps: Int64(uploadBase.rounded()),
+                    ratio: ratio,
+                    durationSeconds: uploadStreak,
+                    interfaceName: busiestInterface
+                ))
+            }
+        } else {
+            uploadStreak = 0
+            appendHistory(&txHistory, value: txBps)
+        }
+
+        let downloadHigh = rxHistory.count >= Self.minWarmupSamples
+            && rxBps >= Self.downloadFloorBps
+            && rxBps >= downloadBase * Self.baselineMultiplier
+        if downloadHigh {
+            downloadStreak += 1
+            if downloadStreak >= Self.sustainedSeconds, canAlert(last: lastDownloadAlert, now: now) {
+                lastDownloadAlert = now
+                lastHighlightDirection = "download"
+                lastHighlightUntil = now.addingTimeInterval(Self.highlightSeconds)
+                let ratio = Self.computeRatio(rate: rxBps, baseline: downloadBase)
+                emitted.append(NetworkSpikeEvent(
+                    id: UUID(),
+                    observedAt: now,
+                    direction: "download",
+                    rateBps: Int64(rxBps.rounded()),
+                    baselineBps: Int64(downloadBase.rounded()),
+                    ratio: ratio,
+                    durationSeconds: downloadStreak,
+                    interfaceName: busiestInterface
+                ))
+            }
+        } else {
+            downloadStreak = 0
+            appendHistory(&rxHistory, value: rxBps)
+        }
+
+        let activeDir: String?
+        if uploadStreak >= Self.sustainedSeconds {
+            activeDir = "upload"
+        } else if downloadStreak >= Self.sustainedSeconds {
+            activeDir = "download"
+        } else {
+            activeDir = activeHighlight(at: now)
+        }
+        return (rxBps, txBps, busiestInterface, activeDir, emitted)
+    }
+
+    private func activeHighlight(at now: Date) -> String? {
+        guard let until = lastHighlightUntil, now < until else { return nil }
+        return lastHighlightDirection
+    }
+
+    private func canAlert(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= Self.cooldownSeconds
+    }
+
+    private func average(_ values: [Double]) -> Double {
+        guard !values.isEmpty else { return 0 }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    private func appendHistory(_ values: inout [Double], value: Double) {
+        values.append(value)
+        if values.count > Self.windowSize {
+            values.removeFirst(values.count - Self.windowSize)
+        }
+    }
+
+    private static func computeRatio(rate: Double, baseline: Double) -> Double {
+        let divisor = max(baseline, 10_000.0)
+        return ((min(max(rate / divisor, 1.0), 999.9)) * 10).rounded() / 10
+    }
+
+    private static func delta32(previous: UInt32, current: UInt32) -> UInt64 {
+        if current >= previous {
+            return UInt64(current - previous)
+        }
+        return UInt64(UInt32.max - previous) + UInt64(current) + 1
+    }
+
+    private static func readCounters() -> [String: InterfaceCounters] {
+        var pointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&pointer) == 0, let head = pointer else { return [:] }
+        defer { freeifaddrs(head) }
+
+        var result: [String: InterfaceCounters] = [:]
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let current = cursor {
+            let interface = current.pointee
+            let flags = Int32(interface.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp, !isLoopback, let addr = interface.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+               let rawData = interface.ifa_data, let rawName = interface.ifa_name {
+                let name = String(cString: rawName)
+                let data = rawData.assumingMemoryBound(to: if_data.self).pointee
+                result[name] = InterfaceCounters(rx: data.ifi_ibytes, tx: data.ifi_obytes)
+            }
+            cursor = interface.ifa_next
+        }
+        return result
+    }
 }
 
 @MainActor
@@ -72,13 +299,24 @@ final class SystemMetricsMonitor: ObservableObject {
         didSet { UserDefaults.standard.set(showMemoryInMenuBar, forKey: Self.showPercentKey) }
     }
 
+    var onNetworkSpike: ((NetworkSpikeEvent) -> Void)?
+
     private var previousCPU: CPUTicks?
+    private var networkDetector = NetworkSpikeDetector()
     private var timerTask: Task<Void, Never>?
+    private var tickCount = 0
 
     init() {
         showMemoryInMenuBar = UserDefaults.standard.bool(forKey: Self.showPercentKey)
         previousCPU = Self.readCPUTicks()
-        snapshot = Self.collect(previousCPU: nil)
+        _ = networkDetector.sample()
+        snapshot = Self.collect(
+            cpuPercentOverride: nil,
+            networkRxBps: nil,
+            networkTxBps: nil,
+            networkInterface: nil,
+            activeSpikeDirection: nil
+        )
         start()
     }
 
@@ -87,39 +325,74 @@ final class SystemMetricsMonitor: ObservableObject {
     }
 
     func refreshNow() {
-        let currentCPU = Self.readCPUTicks()
-        let cpuPercent = Self.computeCPUPercent(previous: previousCPU, current: currentCPU)
-        previousCPU = currentCPU
-        snapshot = Self.collect(cpuPercentOverride: cpuPercent)
+        sample(includeSystemMetrics: true)
     }
 
     private func start() {
         timerTask?.cancel()
         timerTask = Task { [weak self] in
-            // Kısa ilk bekleme: ikinci CPU örneği hemen gelsin.
-            try? await Task.sleep(for: .milliseconds(800))
+            try? await Task.sleep(for: .milliseconds(900))
             while !Task.isCancelled {
-                self?.refreshNow()
-                try? await Task.sleep(for: .seconds(3))
+                guard let self else { break }
+                let fullRefresh = self.tickCount % 3 == 0
+                self.tickCount += 1
+                self.sample(includeSystemMetrics: fullRefresh)
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    private static func collect(previousCPU: CPUTicks? = nil, cpuPercentOverride: Double? = nil) -> SystemSnapshot {
+    private func sample(includeSystemMetrics: Bool) {
+        let now = Date()
+        let net = networkDetector.sample(now: now)
+        for spike in net.spikes {
+            onNetworkSpike?(spike)
+        }
+
+        if includeSystemMetrics {
+            let currentCPU = Self.readCPUTicks()
+            let cpuPercent = Self.computeCPUPercent(previous: previousCPU, current: currentCPU)
+            previousCPU = currentCPU
+            snapshot = Self.collect(
+                cpuPercentOverride: cpuPercent,
+                networkRxBps: net.rxBps,
+                networkTxBps: net.txBps,
+                networkInterface: net.primaryInterface,
+                activeSpikeDirection: net.activeDirection
+            )
+        } else {
+            snapshot = SystemSnapshot(
+                memoryUsedBytes: snapshot.memoryUsedBytes,
+                memoryTotalBytes: snapshot.memoryTotalBytes,
+                memoryPercent: snapshot.memoryPercent,
+                cpuPercent: snapshot.cpuPercent,
+                diskAvailableBytes: snapshot.diskAvailableBytes,
+                diskTotalBytes: snapshot.diskTotalBytes,
+                diskUsedPercent: snapshot.diskUsedPercent,
+                networkRxBps: net.rxBps ?? snapshot.networkRxBps,
+                networkTxBps: net.txBps ?? snapshot.networkTxBps,
+                networkInterface: net.primaryInterface ?? snapshot.networkInterface,
+                activeSpikeDirection: net.activeDirection,
+                thermalLabel: snapshot.thermalLabel,
+                thermalLevel: snapshot.thermalLevel,
+                uptimeLabel: snapshot.uptimeLabel,
+                sampledAt: now
+            )
+        }
+    }
+
+    private static func collect(
+        cpuPercentOverride: Double?,
+        networkRxBps: Double?,
+        networkTxBps: Double?,
+        networkInterface: String?,
+        activeSpikeDirection: String?
+    ) -> SystemSnapshot {
         let totalMemory = ProcessInfo.processInfo.physicalMemory
         let usedMemory = readMemoryUsed(total: totalMemory)
         let memoryPercent: Double? = usedMemory.map { used in
             guard totalMemory > 0 else { return 0 }
             return min(max(Double(used) / Double(totalMemory) * 100.0, 0), 100)
-        }
-
-        let cpu: Double?
-        if let override = cpuPercentOverride {
-            cpu = override
-        } else if let prev = previousCPU, let curr = readCPUTicks() {
-            cpu = computeCPUPercent(previous: prev, current: curr)
-        } else {
-            cpu = nil
         }
 
         let (diskAvailable, diskTotal, diskUsedPercent) = readDiskUsage()
@@ -130,10 +403,14 @@ final class SystemMetricsMonitor: ObservableObject {
             memoryUsedBytes: usedMemory,
             memoryTotalBytes: totalMemory,
             memoryPercent: memoryPercent,
-            cpuPercent: cpu,
+            cpuPercent: cpuPercentOverride,
             diskAvailableBytes: diskAvailable,
             diskTotalBytes: diskTotal,
             diskUsedPercent: diskUsedPercent,
+            networkRxBps: networkRxBps,
+            networkTxBps: networkTxBps,
+            networkInterface: networkInterface,
+            activeSpikeDirection: activeSpikeDirection,
             thermalLabel: thermalLabel,
             thermalLevel: thermalLevel,
             uptimeLabel: uptimeLabel,
