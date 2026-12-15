@@ -159,6 +159,16 @@ def _is_cli_process(name):
     return False
 
 
+def _is_browser_or_os_process(name):
+    low = name.strip().lower()
+    return any(token in low for token in _NET_BROWSERS_OS)
+
+
+def _is_known_app_process(name):
+    low = name.strip().lower()
+    return low == "code" or any(token in low for token in _NET_KNOWN_APPS)
+
+
 def _dominant_processes(procs, direction):
     if not procs:
         return []
@@ -172,12 +182,10 @@ def _dominant_processes(procs, direction):
     return significant or [ranked[0]]
 
 
-def classify_network_spike(event):
+def _classify_network_spike_with_lead(event):
     procs = event.get("top_processes") or []
     direction = event.get("direction", "download")
     dominant = _dominant_processes(procs, direction)
-    ports = _extract_remote_ports(dominant)
-    unusual_ports = [port for port in ports if port not in (80, 443)]
 
     for proc in dominant:
         name = proc.get("process", "")
@@ -188,22 +196,37 @@ def classify_network_spike(event):
                 "rule_id": "NET-PROC-01",
                 "category": "Komut satırı / betik aracı",
                 "reason": f"{name} komut satırı/betik aracı yüksek dış ağ trafiği üretti.",
-            }
+            }, proc
 
-    if unusual_ports:
-        port_list = ", ".join(str(port) for port in unusual_ports[:3])
-        return {
-            "level": "review",
-            "badge": "İncele",
-            "rule_id": "NET-PORT-01",
-            "category": "Standart dışı port",
-            "reason": f"Standart web portları (80/443) dışında dış port kullanımı gözlendi ({port_list}).",
-        }
+    for proc in dominant:
+        proc_ports = _extract_remote_ports([proc])
+        unusual = [port for port in proc_ports if port not in (80, 443)]
+        if unusual:
+            all_unusual = [port for port in _extract_remote_ports(dominant) if port not in (80, 443)]
+            port_list = ", ".join(str(port) for port in all_unusual[:3])
+            return {
+                "level": "review",
+                "badge": "İncele",
+                "rule_id": "NET-PORT-01",
+                "category": "Standart dışı port",
+                "reason": f"Standart web portları (80/443) dışında dış port kullanımı gözlendi ({port_list}).",
+            }, proc
+
+    for proc in dominant:
+        name = proc.get("process", "")
+        if not _is_browser_or_os_process(name) and not _is_known_app_process(name):
+            return {
+                "level": "review",
+                "badge": "İncele",
+                "rule_id": "NET-EXFIL-01",
+                "category": "Bilinmeyen süreç / beklenmeyen trafik",
+                "reason": f"Tanımlı tarayıcı veya masaüstü listesinde olmayan {name} süreci yüksek dış trafik üretti.",
+            }, proc
 
     if dominant:
-        lead = dominant[0].get("process", "")
-        low = lead.lower()
-        if any(token in low for token in _NET_BROWSERS_OS):
+        lead_proc = dominant[0]
+        lead = lead_proc.get("process", "")
+        if _is_browser_or_os_process(lead):
             action = "indirme" if direction == "download" else "yükleme"
             return {
                 "level": "normal",
@@ -211,22 +234,14 @@ def classify_network_spike(event):
                 "rule_id": "NET-WEB-01",
                 "category": f"Tarayıcı / sistem ({action})",
                 "reason": f"{lead} bilinen tarayıcı/sistem süreci standart web portu üzerinden {action} yaptı.",
-            }
-        if low == "code" or any(token in low for token in _NET_KNOWN_APPS):
-            return {
-                "level": "app",
-                "badge": "Uygulama",
-                "rule_id": "NET-APP-01",
-                "category": "Yapay zekâ / masaüstü uygulaması",
-                "reason": f"{lead} bilinen yapay zekâ/geliştirici uygulaması standart HTTPS üzerinden veri aktardı.",
-            }
+            }, lead_proc
         return {
-            "level": "review",
-            "badge": "İncele",
-            "rule_id": "NET-EXFIL-01",
-            "category": "Bilinmeyen süreç / beklenmeyen trafik",
-            "reason": f"Tanımlı tarayıcı veya masaüstü listesinde olmayan {lead} süreci yüksek dış trafik üretti.",
-        }
+            "level": "app",
+            "badge": "Uygulama",
+            "rule_id": "NET-APP-01",
+            "category": "Yapay zekâ / masaüstü uygulaması",
+            "reason": f"{lead} bilinen yapay zekâ/geliştirici uygulaması standart HTTPS üzerinden veri aktardı.",
+        }, lead_proc
 
     return {
         "level": "review",
@@ -234,7 +249,12 @@ def classify_network_spike(event):
         "rule_id": "NET-EXFIL-01",
         "category": "Kaynağı doğrulanamayan trafik",
         "reason": "Yüksek dış ağ trafiği gözlendi ancak sorumlu süreç yakalanamadı; inceleme önerilir.",
-    }
+    }, None
+
+
+def classify_network_spike(event):
+    verdict, _ = _classify_network_spike_with_lead(event)
+    return verdict
 
 
 def _format_rate_tr(bps):
@@ -251,16 +271,14 @@ def review_live_event(event):
                 "checks": [], "sources": [], "additional_data_needed": []}
 
     if event.get("kind") == "network_spike":
-        verdict = classify_network_spike(event)
+        verdict, lead = _classify_network_spike_with_lead(event)
         direction = "yükleme (upload)" if event["direction"] == "upload" else "indirme (download)"
         rate = _format_rate_tr(event["rate_bps"])
         baseline = _format_rate_tr(event["baseline_bps"])
         ratio = f"{event['ratio']:.1f}".replace(".", ",")
         iface = event["interface"]
         seconds = event["duration_seconds"]
-        procs = event.get("top_processes") or []
-        if procs:
-            lead = procs[0]
+        if lead is not None:
             lead_rate = _format_rate_tr(lead["tx_bps"] if event["direction"] == "upload" else lead["rx_bps"])
             endpoints = ", ".join(lead.get("endpoints") or [])
             endpoint_note = f" → hedef: {endpoints}" if endpoints else ""

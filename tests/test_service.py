@@ -168,7 +168,48 @@ class AnalysisServiceTests(unittest.TestCase):
              {"direction": "download", "top_processes": [{"process": "Antigravity Helper", "rx_bps": 2_000_000, "tx_bps": 10_000, "endpoints": ["198.51.100.4:4444"]}]}),
             ("review", "İncele", "NET-EXFIL-01",
              {"direction": "upload", "top_processes": [{"process": "unknown_daemon", "rx_bps": 5_000, "tx_bps": 1_200_000, "endpoints": ["203.0.113.5:443"]}]}),
+            ("review", "İncele", "NET-EXFIL-01",
+             {"direction": "download", "top_processes": [
+                 {"process": "com.apple.WebKit.Networking", "rx_bps": 3_000_000, "tx_bps": 50_000, "endpoints": ["23.214.12.5:443"]},
+                 {"process": "unknown_daemon", "rx_bps": 1_200_000, "tx_bps": 10_000, "endpoints": ["203.0.113.5:443"]},
+             ]}),
         ]
         for level, badge, rule_id, event in cases:
             result = service.classify_network_spike(event)
             self.assertEqual((result["level"], result["badge"], result["rule_id"]), (level, badge, rule_id))
+
+    def test_network_spike_review_highlights_triggering_process_and_ignores_unrelated_direction(self):
+        mixed = {
+            "kind": "network_spike",
+            "direction": "download",
+            "rate_bps": 6_000_000,
+            "baseline_bps": 200_000,
+            "ratio": 30.0,
+            "duration_seconds": 3,
+            "interface": "en0",
+            "top_processes": [
+                {"process": "com.apple.WebKit.Networking", "pid": 1001, "rx_bps": 4_000_000, "tx_bps": 20_000, "endpoints": ["23.214.12.5:443"]},
+                {"process": "curl", "pid": 2002, "rx_bps": 1_800_000, "tx_bps": 10_000, "endpoints": ["104.16.132.229:443"]},
+            ],
+        }
+        review = service.review_live_event(mixed)
+        self.assertEqual(review["classification"]["rule_id"], "NET-PROC-01")
+        self.assertIn("Ana süreç: curl (PID 2002", review["finding"])
+        self.assertIn("curl (PID 2002)", review["checks"][0])
+
+        opposite_only = {
+            "kind": "network_spike",
+            "direction": "upload",
+            "rate_bps": 900_000,
+            "baseline_bps": 50_000,
+            "ratio": 18.0,
+            "duration_seconds": 2,
+            "interface": "en0",
+            "top_processes": [
+                {"process": "com.apple.WebKit.Networking", "pid": 3003, "rx_bps": 500_000, "tx_bps": 4_000, "endpoints": ["23.214.12.5:443"]},
+            ],
+        }
+        unattributed = service.review_live_event(opposite_only)
+        self.assertEqual(unattributed["classification"]["rule_id"], "NET-EXFIL-01")
+        self.assertNotIn("Ana süreç:", unattributed["finding"])
+        self.assertIn("sorumlu süreç yakalanamadı", unattributed["finding"])
