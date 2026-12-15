@@ -100,6 +100,7 @@ struct SystemSnapshot {
     let networkBaselineTxBps: Double
     let networkInterface: String?
     let activeSpikeDirection: String?
+    let liveSpikeDirection: String?
     let thermalLabel: String
     let thermalLevel: ThermalLevel
     let uptimeLabel: String
@@ -157,7 +158,7 @@ struct SystemSnapshot {
             networkBaselineRxBps: Int64(max(networkBaselineRxBps, 0).rounded()),
             networkBaselineTxBps: Int64(max(networkBaselineTxBps, 0).rounded()),
             networkInterface: networkInterface ?? "en0",
-            activeSpikeDirection: activeSpikeDirection,
+            activeSpikeDirection: liveSpikeDirection,
             thermalLabel: thermalLabel,
             uptimeLabel: uptimeLabel
         )
@@ -209,7 +210,7 @@ private struct NetworkSpikeDetector {
 
     mutating func sample(now: Date = Date()) -> (
         rxBps: Double?, txBps: Double?, baseRxBps: Double, baseTxBps: Double,
-        primaryInterface: String?, activeDirection: String?, shouldWarmSnapshot: Bool, spikes: [NetworkSpikeEvent]
+        primaryInterface: String?, activeDirection: String?, liveDirection: String?, shouldWarmSnapshot: Bool, spikes: [NetworkSpikeEvent]
     ) {
         let current = Self.readCounters()
         defer {
@@ -219,11 +220,16 @@ private struct NetworkSpikeDetector {
         let uploadBase = average(txHistory)
         let downloadBase = average(rxHistory)
         guard let prevDate = previousSampleDate else {
-            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, false, [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, nil, false, [])
         }
         let elapsed = now.timeIntervalSince(prevDate)
         guard elapsed >= 0.25 else {
-            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, activeHighlight(at: now), false, [])
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, activeHighlight(at: now), nil, false, [])
+        }
+        if elapsed > 10.0 {
+            uploadStreak = 0
+            downloadStreak = 0
+            return (nil, nil, downloadBase, uploadBase, current.keys.sorted().first, nil, nil, false, [])
         }
 
         var totalRxDelta: UInt64 = 0
@@ -313,15 +319,16 @@ private struct NetworkSpikeDetector {
             appendHistory(&rxHistory, value: rxBps)
         }
 
-        let activeDir: String?
+        let liveDir: String?
         if uploadStreak >= Self.sustainedSeconds {
-            activeDir = "upload"
+            liveDir = "upload"
         } else if downloadStreak >= Self.sustainedSeconds {
-            activeDir = "download"
+            liveDir = "download"
         } else {
-            activeDir = activeHighlight(at: now)
+            liveDir = nil
         }
-        return (rxBps, txBps, average(rxHistory), average(txHistory), busiestInterface, activeDir, shouldWarmSnapshot, emitted)
+        let activeDir = liveDir ?? activeHighlight(at: now)
+        return (rxBps, txBps, average(rxHistory), average(txHistory), busiestInterface, activeDir, liveDir, shouldWarmSnapshot, emitted)
     }
 
     private func activeHighlight(at now: Date) -> String? {
@@ -355,7 +362,12 @@ private struct NetworkSpikeDetector {
         if current >= previous {
             return UInt64(current - previous)
         }
-        return UInt64(UInt32.max - previous) + UInt64(current) + 1
+        let wrapped = UInt64(UInt32.max - previous) + UInt64(current) + 1
+        return wrapped <= 500_000_000 ? wrapped : 0
+    }
+
+    private static func isPhysicalExternalInterface(_ name: String) -> Bool {
+        name.hasPrefix("en") || name.hasPrefix("pdp_ip")
     }
 
     private static func readCounters() -> [String: InterfaceCounters] {
@@ -363,7 +375,8 @@ private struct NetworkSpikeDetector {
         guard getifaddrs(&pointer) == 0, let head = pointer else { return [:] }
         defer { freeifaddrs(head) }
 
-        var result: [String: InterfaceCounters] = [:]
+        var physical: [String: InterfaceCounters] = [:]
+        var fallback: [String: InterfaceCounters] = [:]
         var cursor: UnsafeMutablePointer<ifaddrs>? = head
         while let current = cursor {
             let interface = current.pointee
@@ -374,11 +387,16 @@ private struct NetworkSpikeDetector {
                let rawData = interface.ifa_data, let rawName = interface.ifa_name {
                 let name = String(cString: rawName)
                 let data = rawData.assumingMemoryBound(to: if_data.self).pointee
-                result[name] = InterfaceCounters(rx: data.ifi_ibytes, tx: data.ifi_obytes)
+                let counters = InterfaceCounters(rx: data.ifi_ibytes, tx: data.ifi_obytes)
+                if isPhysicalExternalInterface(name) {
+                    physical[name] = counters
+                } else {
+                    fallback[name] = counters
+                }
             }
             cursor = interface.ifa_next
         }
-        return result
+        return physical.isEmpty ? fallback : physical
     }
 }
 
@@ -410,7 +428,8 @@ final class SystemMetricsMonitor: ObservableObject {
             networkBaselineRxBps: 0,
             networkBaselineTxBps: 0,
             networkInterface: nil,
-            activeSpikeDirection: nil
+            activeSpikeDirection: nil,
+            liveSpikeDirection: nil
         )
         start()
     }
@@ -482,7 +501,8 @@ final class SystemMetricsMonitor: ObservableObject {
                 networkBaselineRxBps: net.baseRxBps,
                 networkBaselineTxBps: net.baseTxBps,
                 networkInterface: net.primaryInterface,
-                activeSpikeDirection: net.activeDirection
+                activeSpikeDirection: net.activeDirection,
+                liveSpikeDirection: net.liveDirection
             )
         } else {
             snapshot = SystemSnapshot(
@@ -499,6 +519,7 @@ final class SystemMetricsMonitor: ObservableObject {
                 networkBaselineTxBps: net.baseTxBps,
                 networkInterface: net.primaryInterface ?? snapshot.networkInterface,
                 activeSpikeDirection: net.activeDirection,
+                liveSpikeDirection: net.liveDirection,
                 thermalLabel: snapshot.thermalLabel,
                 thermalLevel: snapshot.thermalLevel,
                 uptimeLabel: snapshot.uptimeLabel,
@@ -514,7 +535,8 @@ final class SystemMetricsMonitor: ObservableObject {
         networkBaselineRxBps: Double,
         networkBaselineTxBps: Double,
         networkInterface: String?,
-        activeSpikeDirection: String?
+        activeSpikeDirection: String?,
+        liveSpikeDirection: String?
     ) -> SystemSnapshot {
         let totalMemory = ProcessInfo.processInfo.physicalMemory
         let usedMemory = readMemoryUsed(total: totalMemory)
@@ -541,6 +563,7 @@ final class SystemMetricsMonitor: ObservableObject {
             networkBaselineTxBps: networkBaselineTxBps,
             networkInterface: networkInterface,
             activeSpikeDirection: activeSpikeDirection,
+            liveSpikeDirection: liveSpikeDirection,
             thermalLabel: thermalLabel,
             thermalLevel: thermalLevel,
             uptimeLabel: uptimeLabel,
@@ -640,28 +663,53 @@ final class SystemMetricsMonitor: ObservableObject {
         return "\(minutes)dk"
     }
 
+    private final class PipeBuffer: @unchecked Sendable {
+        var data = Data()
+    }
+
     private nonisolated static func runReadOnlyCommand(_ path: String, _ arguments: [String], timeoutSeconds: TimeInterval = 4) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
             return nil
         }
+        try? output.fileHandleForWriting.close()
+
+        let reader = output.fileHandleForReading
+        let buffer = PipeBuffer()
+        let done = DispatchSemaphore(value: 0)
+        let maxBytes = 4 * 1024 * 1024
+        DispatchQueue.global(qos: .utility).async {
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                if buffer.data.count < maxBytes {
+                    let remaining = maxBytes - buffer.data.count
+                    buffer.data.append(chunk.prefix(remaining))
+                }
+            }
+            done.signal()
+        }
+
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while process.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }
         if process.isRunning {
             process.terminate()
+            _ = done.wait(timeout: .now() + 0.5)
+            try? reader.close()
             return nil
         }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
+        _ = done.wait(timeout: .now() + 1.0)
+        try? reader.close()
+        return String(data: buffer.data, encoding: .utf8)
     }
 
     private nonisolated static func resolveProcessName(pid: Int32, fallback: String) -> String {
@@ -714,9 +762,10 @@ final class SystemMetricsMonitor: ObservableObject {
             let elapsed = max(now.timeIntervalSince(baseline.date), 0.5)
             let current = readExternalNettopSnapshot()
             for (pid, after) in current {
-                guard let before = baseline.rows[pid] else { continue }
-                let rxDelta = after.rx >= before.rx ? Int64(Double(after.rx - before.rx) / elapsed) : 0
-                let txDelta = after.tx >= before.tx ? Int64(Double(after.tx - before.tx) / elapsed) : 0
+                let beforeRx = baseline.rows[pid]?.rx ?? 0
+                let beforeTx = baseline.rows[pid]?.tx ?? 0
+                let rxDelta = after.rx >= beforeRx ? Int64(Double(after.rx - beforeRx) / elapsed) : 0
+                let txDelta = after.tx >= beforeTx ? Int64(Double(after.tx - beforeTx) / elapsed) : 0
                 if rxDelta >= 25_000 || txDelta >= 25_000 {
                     rows.append((after.name, pid, rxDelta, txDelta))
                 }
@@ -757,7 +806,7 @@ final class SystemMetricsMonitor: ObservableObject {
     private nonisolated static func readEndpoints(for pids: [Int32]) -> [Int32: [String]] {
         let pidList = pids.map(String.init).joined(separator: ",")
         guard !pidList.isEmpty,
-              let output = runReadOnlyCommand("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", pidList, "-iTCP", "-sTCP:ESTABLISHED"], timeoutSeconds: 3) else {
+              let output = runReadOnlyCommand("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", pidList, "-i4", "-i6"], timeoutSeconds: 3) else {
             return [:]
         }
         var map: [Int32: [String]] = [:]
@@ -767,7 +816,8 @@ final class SystemMetricsMonitor: ObservableObject {
             let nameField = parts.first(where: { $0.contains("->") }).map(String.init) ?? ""
             guard let arrow = nameField.range(of: "->") else { continue }
             let remote = String(nameField[arrow.upperBound...])
-            if remote.hasPrefix("127.0.0.1:") || remote.hasPrefix("[::1]:") || remote.hasPrefix("[fe80:") {
+            if remote.hasPrefix("127.") || remote.hasPrefix("0.0.0.0:") || remote.hasPrefix("[::1]:")
+                || remote.hasPrefix("[::]:") || remote.hasPrefix("[fe80:") {
                 continue
             }
             var existing = map[pid] ?? []
