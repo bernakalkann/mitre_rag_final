@@ -93,6 +93,11 @@ const livePrompts = [
   ["Hangi bilgi eksik?", "Olayı değerlendirmek için hangi ek kayıtların gerektiğini gör."],
   ["Bu bir saldırı mı?", "ATT&CK değerlendirmesi için hangi davranış kanıtının gerektiğini gör."],
 ];
+const networkLivePrompts = [
+  ["Bu ağ trafiği normal mi, neyi kontrol etmeliyim?", "Süreci, hedef portu ve inceleme önceliğini değerlendir."],
+  ["Bu süreç ve hedef bağlantılar ne anlama geliyor?", "Sorumlu sürecin beklenen davranışını ve olası riskleri incele."],
+  ["Hangi bilgi eksik?", "DNS alan adı veya ek günlük ihtiyacını gör."],
+];
 const auditPrompts = [
   ["Bu durum ne anlama geliyor ve nasıl doğrulayabilirim?", "Ajan ölçümünü ve ilgili Apple kaynağını incele."],
   ["Bu bulguyu doğrulamak için hangi bilgi eksik?", "Ölçümün sınırlarını ve ek kontrolü gör."],
@@ -250,7 +255,9 @@ function setConversationMode(ready) {
 }
 
 function renderPrompts(ready) {
+  const isNetworkLive = ready && caseLabel === liveCaseLabel && lastResult?.export?.live_evidence?.kind === "network_spike";
   const prompts = !ready ? initialPrompts : caseLabel === auditCaseLabel ? auditPrompts
+    : isNetworkLive ? networkLivePrompts
     : caseLabel === liveCaseLabel ? livePrompts : caseLabel === logAlertCaseLabel ? logAlertPrompts : followupPrompts;
   byId("prompt-grid").replaceChildren(...prompts.map(([question, description, sample]) => {
     const control = button(undefined, () => {
@@ -301,9 +308,12 @@ function chatTitle() {
   const audit = lastResult.export.security_audit;
   const logAlert = lastResult.export.log_alert;
   if (logAlert) return `${logAlert.demo ? "Demo" : "Günlük"} · ${logAlert.title}`.slice(0, 56);
-  const text = audit ? `${audit.title} · ${audit.label}` : event?.kind === "app_launch" ? `${event.app_name} açıldı` :
+  const networkTitle = event?.kind === "network_spike"
+    ? `${event.classification?.badge ?? "İncele"} · ${typeof networkSpikeTitle === "function" ? networkSpikeTitle(event) : "Ağ trafiği"}`
+    : null;
+  const text = audit ? `${audit.title} · ${audit.label}` : networkTitle ?? (event?.kind === "app_launch" ? `${event.app_name} açıldı` :
     event?.comparison ? `${liveComparisonDecision(event.comparison)} · ${event.filename}` :
-    caseLabel || lastResult.export.query.replace(/\s+/g, " ");
+    caseLabel || lastResult.export.query.replace(/\s+/g, " "));
   return text.length > 56 ? text.slice(0, 55) + "…" : text;
 }
 
@@ -506,6 +516,41 @@ function liveComparisonRule(comparison) {
   return audit.after
     ? "Dosyadaki denetim ayarı açıldı. Değişikliğin onayını ve kayıtların yeniden oluştuğunu kontrol et."
     : "Dosyadaki denetim ayarı kapatıldı. Değişikliğin onayını ve beklenen denetim kayıtlarını kontrol et.";
+}
+
+function renderLiveNetworkCard(event, review) {
+  const verdict = review?.classification ?? event.classification;
+  const card = element("section", undefined, "live-comparison-card");
+  const titleParts = [verdict?.badge ?? "İncele", verdict?.rule_id, verdict?.category ?? "Ağ trafiği anomalisi"].filter(Boolean);
+  card.append(element("h3", titleParts.join(" · ")));
+  const dir = event.direction === "upload" ? "Yükleme (↑)" : "İndirme (↓)";
+  const rate = typeof formatNetworkRate === "function" ? formatNetworkRate(event.rate_bps) : `${event.rate_bps} B/s`;
+  const baseline = typeof formatNetworkRate === "function" ? formatNetworkRate(event.baseline_bps) : `${event.baseline_bps} B/s`;
+  const ratio = duration.format(event.ratio);
+  card.append(element("p", `${dir}: ${rate} · Taban: ${baseline} (${ratio}×) · Arayüz: ${event.interface} · Süre: ${event.duration_seconds} sn`, "muted"));
+  const procs = event.top_processes ?? [];
+  if (procs.length) {
+    const table = element("table");
+    const headings = table.createTHead().insertRow();
+    for (const label of ["Süreç", "PID", "İndirme", "Yükleme", "Hedef bağlantılar"]) {
+      const cell = element("th", label);
+      cell.scope = "col";
+      headings.append(cell);
+    }
+    const body = table.createTBody();
+    for (const proc of procs) {
+      const row = body.insertRow();
+      const rx = typeof formatNetworkRate === "function" ? formatNetworkRate(proc.rx_bps) : `${proc.rx_bps} B/s`;
+      const tx = typeof formatNetworkRate === "function" ? formatNetworkRate(proc.tx_bps) : `${proc.tx_bps} B/s`;
+      const dest = proc.endpoints?.length ? proc.endpoints.join(", ") : "Yakalanamadı";
+      for (const value of [proc.process, proc.pid, rx, tx, dest]) row.insertCell().textContent = String(value);
+    }
+    card.append(table);
+  } else {
+    card.append(element("p", "Bu sıçrama sırasında dış ağ trafiği üreten süreç yakalanamadı."));
+  }
+  if (verdict?.reason) card.append(element("p", verdict.reason));
+  return card;
 }
 
 function renderLiveComparison(comparison) {
@@ -892,8 +937,10 @@ form.addEventListener("submit", async (event) => {
     else {
       await submitAnalysis(text);
       if (liveChange) {
-        nextQuestion = lastResult.export.live_evidence?.kind === "app_launch"
-          ? "Bu uygulama kaydı neyi gösteriyor?" : livePrompts[0][0];
+        const liveKind = lastResult.export.live_evidence?.kind;
+        nextQuestion = liveKind === "app_launch"
+          ? "Bu uygulama kaydı neyi gösteriyor?"
+          : liveKind === "network_spike" ? networkLivePrompts[0][0] : livePrompts[0][0];
       }
     }
   } catch (error) {
@@ -1136,16 +1183,52 @@ function renderEvidenceMap(data, method) {
   const query = data.export.query;
   const count = rows.size;
   const live = caseLabel === liveCaseLabel;
+  const liveEvent = data.export.live_evidence;
+  const isNetworkSpike = live && liveEvent?.kind === "network_spike";
   const excerpt = query.length > 154 ? query.slice(0, 151) + "…" : query;
+  const verdict = data.export.live_review?.classification ?? liveEvent?.classification;
+  const analysisText = isNetworkSpike
+    ? `${verdict?.badge ?? "İncele"} · ${verdict?.category ?? "Ağ trafiği anomalisi"}`
+    : liveEvent?.kind === "app_launch" ? "Uygulama açılışı gözlemlendi"
+    : live ? "Dosya değişikliği gözlemlendi" : count ? `${count} aday eşleşme` : "Aday eşleşme bulunamadı";
+  const analysisMeta = isNetworkSpike
+    ? [verdict?.rule_id, liveEvent.interface, `${liveEvent.duration_seconds} sn`].filter(Boolean).join(" · ")
+    : live ? "ATT&CK için kanıt yetersiz" : modeLabels[method];
   const cards = [
     {id: "incident", type: "incident", label: "Olay kaydı", text: excerpt, x: 0, y: 84,
       action: () => openView("case")},
     {id: "analysis", type: "analysis", label: "Analiz sonucu", x: 228, y: 162,
-      text: data.export.live_evidence?.kind === "app_launch" ? "Uygulama açılışı gözlemlendi"
-        : live ? "Dosya değişikliği gözlemlendi" : count ? `${count} aday eşleşme` : "Aday eşleşme bulunamadı",
-      meta: live ? "ATT&CK için kanıt yetersiz" : modeLabels[method], action: () => openView("case")},
+      text: analysisText, meta: analysisMeta, action: () => openView("case")},
   ];
   const links = [["incident", "analysis"]];
+  if (isNetworkSpike) {
+    const procs = (liveEvent.top_processes ?? []).slice(0, 3);
+    procs.forEach((proc, index) => {
+      const id = `net-proc-${index}`;
+      const rate = typeof formatNetworkRate === "function"
+        ? formatNetworkRate(liveEvent.direction === "upload" ? proc.tx_bps : proc.rx_bps) : "";
+      const dest = proc.endpoints?.length ? proc.endpoints[0] : "Hedef yakalanamadı";
+      cards.push({
+        id, type: "attack", label: "Süreç kanıtı", code: `PID ${proc.pid}`,
+        text: proc.process, meta: [rate, dest].filter(Boolean).join(" · "),
+        x: 476 + (index % 2) * 22, y: index * 107,
+        action: () => openView("case"),
+      });
+      links.push(["analysis", id]);
+    });
+    const sources = data.export.live_review?.sources ?? [];
+    sources.forEach((source, index) => {
+      const id = `net-nist-${index}`;
+      const nistY = (procs.length ? procs.length * 107 + 24 : 0) + index * 107;
+      cards.push({
+        id, type: "nist", label: "NIST başlığı", code: source.nist_id ?? source.source_id,
+        text: source.name ?? "Ağ izleme", meta: "NIST CSF 2.0",
+        x: 476, y: nistY,
+        action: () => openView("case"),
+      });
+      links.push(["analysis", id]);
+    });
+  }
   let baseY = 0;
   for (const [kind, source] of Object.entries(sourceInfo)) {
     const candidates = [...rows].filter(([, entry]) => entry.row.kind === kind);
@@ -1420,7 +1503,11 @@ function renderResults(data, method, k, waitingForExplanation = false) {
     sourceGroups.replaceChildren(element("p", `${control.rule_id} · ${control.method} · ${control.evidence}`, "source-note"));
   } else if (caseLabel === liveCaseLabel) {
     sourceGroups.replaceChildren(element("p", liveAssessment(data), "source-note"));
-    if (comparison) sourceGroups.append(renderLiveComparison(comparison));
+    if (data.export.live_evidence?.kind === "network_spike") {
+      sourceGroups.append(renderLiveNetworkCard(data.export.live_evidence, data.export.live_review));
+    } else if (comparison) {
+      sourceGroups.append(renderLiveComparison(comparison));
+    }
   } else {
     sourceGroups.replaceChildren(renderSource("attack", data.attack), renderSource("nist", data.nist));
   }

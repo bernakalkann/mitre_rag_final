@@ -614,6 +614,7 @@ button.board-node-content:hover, button.board-node-content[aria-pressed="true"] 
 }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-threshold { stroke: var(--alert-review-edge); stroke-width: 1.25; stroke-dasharray: 5 4; opacity: 0.75; }
+.chart-threshold-tx { stroke: #c77b1e; opacity: 0.8; }
 .chart-rx-area { fill: color-mix(in srgb, var(--alert-normal-edge) 15%, transparent); }
 .chart-rx-line { fill: none; stroke: var(--alert-normal-edge); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .chart-tx-line { fill: none; stroke: #c77b1e; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

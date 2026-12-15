@@ -22,6 +22,7 @@ let toastAppId = null;
 let toastEvent = null;
 let liveTelemetry = null;
 let liveTelemetryHistory = [];
+let networkSpikesSignature = "";
 
 function clearLiveEvidence() {
   livePoll?.abort();
@@ -37,6 +38,7 @@ function clearLiveEvidence() {
   activeLiveApp = null;
   liveTelemetry = null;
   liveTelemetryHistory = [];
+  networkSpikesSignature = "";
   byId("watched-app-search").value = "";
   readLiveEvents = new Set();
   renderLiveWorkspace();
@@ -335,12 +337,22 @@ function renderNetworkChart(history, telemetry) {
   svg.append(el("polygon", {points: rxArea, class: "chart-rx-area"}));
 
   const thresholdRx = Math.max(1_500_000, (telemetry?.network_baseline_rx_bps ?? 0) * 3);
-  if (thresholdRx <= maxData) {
-    const yTh = scaleY(thresholdRx);
-    svg.append(el("line", {x1: padL, y1: yTh, x2: w - padR, y2: yTh, class: "chart-threshold"}));
-    const thLabel = el("text", {x: w - padR - 4, y: Math.max(padT + 10, yTh - 4), "text-anchor": "end", class: "chart-axis-label"});
+  const thresholdTx = Math.max(400_000, (telemetry?.network_baseline_tx_bps ?? 0) * 3);
+  const yRx = thresholdRx <= maxData ? scaleY(thresholdRx) : null;
+  const yTx = thresholdTx <= maxData ? scaleY(thresholdTx) : null;
+  if (yRx !== null) {
+    svg.append(el("line", {x1: padL, y1: yRx, x2: w - padR, y2: yRx, class: "chart-threshold"}));
+    const thLabel = el("text", {x: w - padR - 4, y: Math.max(padT + 10, yRx - 4), "text-anchor": "end", class: "chart-axis-label"});
     thLabel.textContent = `↓ Eşik ${formatNetworkRate(thresholdRx)}`;
     svg.append(thLabel);
+  }
+  if (yTx !== null) {
+    svg.append(el("line", {x1: padL, y1: yTx, x2: w - padR, y2: yTx, class: "chart-threshold chart-threshold-tx"}));
+    const tooClose = yRx !== null && Math.abs(yTx - yRx) < 16;
+    const txLabelY = tooClose ? Math.min(padT + plotH - 3, yTx + 12) : Math.max(padT + 10, yTx - 4);
+    const txLabel = el("text", {x: w - padR - 4, y: txLabelY, "text-anchor": "end", class: "chart-axis-label"});
+    txLabel.textContent = `↑ Eşik ${formatNetworkRate(thresholdTx)}`;
+    svg.append(txLabel);
   }
 
   svg.append(el("polyline", {points: rxPts, class: "chart-rx-line"}));
@@ -348,7 +360,10 @@ function renderNetworkChart(history, telemetry) {
 
   history.forEach((p, i) => {
     if (!p.spike) return;
-    const val = p.spike === "upload" ? p.tx_bps : p.rx_bps;
+    const isUpload = p.spike === "upload";
+    const val = isUpload ? p.tx_bps : p.rx_bps;
+    const floor = isUpload ? 400_000 : 1_500_000;
+    if (val < floor) return;
     svg.append(el("circle", {cx: scaleX(i), cy: scaleY(val), r: 4.5, class: "chart-spike-dot"}));
   });
 
@@ -369,8 +384,8 @@ function renderNetworkView() {
   const pill = byId("network-spike-pill");
   if (!t) {
     byId("network-status").textContent = liveOnline
-      ? "Mac bağlı — canlı ağ ve sistem verisi için Mac ajanının v1.16 sürümünü aç."
-      : "Canlı sistem verisi için Mac ajanını (v1.16) bağla.";
+      ? "Mac bağlı — canlı ağ ve sistem verisi için Mac ajanının v1.19 sürümünü aç."
+      : "Canlı sistem verisi için Mac ajanını (v1.19) bağla.";
     pill.hidden = true;
     byId("network-meta").textContent = "Arayüz bekleniyor…";
     byId("net-rx-now").textContent = "—";
@@ -387,8 +402,9 @@ function renderNetworkView() {
     setTelemetryBar("tel-cpu-bar", 0);
     setTelemetryBar("tel-disk-bar", 0);
   } else {
-    byId("network-status").textContent = `Mac bağlı · Son ölçüm ${liveTime.format(new Date(t.sampled_at))}`;
-    if (t.active_spike_direction) {
+    const connPrefix = liveOnline ? "Mac bağlı" : "Mac çevrimdışı";
+    byId("network-status").textContent = `${connPrefix} · Son ölçüm ${liveTime.format(new Date(t.sampled_at))}`;
+    if (liveOnline && t.active_spike_direction) {
       pill.hidden = false;
       pill.textContent = t.active_spike_direction === "upload" ? "Yüksek yükleme tespit edildi" : "Yüksek indirme tespit edildi";
     } else {
@@ -412,28 +428,32 @@ function renderNetworkView() {
   }
   renderNetworkChart(liveTelemetryHistory, t);
 
-  const list = byId("network-spikes");
-  byId("network-spikes-empty").hidden = Boolean(spikes.length);
-  list.replaceChildren(...spikes.map(change => {
-    const entry = element("li", undefined, "live-event");
-    const level = liveAlertLevel(change);
-    const badgeLabel = liveAlertBadgeText(change);
-    entry.dataset.level = level;
-    const details = element("div", undefined, "live-event-details");
-    const name = element("strong", networkSpikeTitle(change));
-    name.append(alertBadge(badgeLabel, level));
-    const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
-    const category = change.classification
-      ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi";
-    details.append(name, element("p", `${category} · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
-    const summary = element("div", undefined, "live-event-summary");
-    const visual = element("span", undefined, "event-app-icon");
-    visual.setAttribute("aria-hidden", "true");
-    visual.append(element("span", change.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
-    summary.append(visual, details);
-    entry.append(summary, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
-    return entry;
-  }));
+  const spikesSignature = JSON.stringify(spikes.map(event => [event.id, event.classification?.rule_id]));
+  if (spikesSignature !== networkSpikesSignature) {
+    networkSpikesSignature = spikesSignature;
+    const list = byId("network-spikes");
+    byId("network-spikes-empty").hidden = Boolean(spikes.length);
+    list.replaceChildren(...spikes.map(change => {
+      const entry = element("li", undefined, "live-event");
+      const level = liveAlertLevel(change);
+      const badgeLabel = liveAlertBadgeText(change);
+      entry.dataset.level = level;
+      const details = element("div", undefined, "live-event-details");
+      const name = element("strong", networkSpikeTitle(change));
+      name.append(alertBadge(badgeLabel, level));
+      const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
+      const category = change.classification
+        ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi";
+      details.append(name, element("p", `${category} · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
+      const summary = element("div", undefined, "live-event-summary");
+      const visual = element("span", undefined, "event-app-icon");
+      visual.setAttribute("aria-hidden", "true");
+      visual.append(element("span", change.direction === "upload" ? "↑" : "↓", "watched-app-icon"));
+      summary.append(visual, details);
+      entry.append(summary, button("İncelemeyi aç", () => openLiveReview(change), "secondary"));
+      return entry;
+    }));
+  }
 }
 
 function renderLiveWorkspace() {
