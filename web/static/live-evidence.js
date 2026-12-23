@@ -19,6 +19,7 @@ let readLiveEvents = new Set();
 let livePoll = null;
 let latestChange = null;
 let toastAppId = null;
+let toastLaunchEventId = null;
 let toastEvent = null;
 let liveTelemetry = null;
 let liveTelemetryHistory = [];
@@ -130,6 +131,10 @@ function appendAlertCounts(node, counts) {
   }
 }
 
+function latestUnreadLiveChange() {
+  return recentLiveEvents.find(event => !readLiveEvents.has(event.id)) ?? null;
+}
+
 function showLatestLiveChange(change) {
   latestChange = change;
   byId("live-notice").hidden = !change;
@@ -144,13 +149,14 @@ function showLatestLiveChange(change) {
   const detail = change ? [spike ? [change.classification?.category, networkSpikeDetail(change)].filter(Boolean).join(" · ")
     : launch ? "Uygulama açılışı" : differences,
     liveTime.format(new Date(change.observed_at ?? change.received_at))].filter(Boolean).join(" · ")
-    : "Henüz canlı uyarı yok.";
+    : recentLiveEvents.length ? "Tüm canlı uyarılar incelendi. Geçmiş için bildirim zilini aç." : "Henüz canlı uyarı yok.";
   updateLiveLabel(byId("live-notice-title"), title);
   updateLiveLabel(byId("live-notice-detail"), detail);
 }
 
 function hideAppLaunchToast() {
   toastAppId = null;
+  toastLaunchEventId = null;
   toastEvent = null;
   const toast = byId("app-launch-toast");
   toast.hidden = true;
@@ -187,6 +193,7 @@ function showNewAppLaunches(events) {
   const latest = launches[0];
   toastEvent = null;
   toastAppId = latest.bundle_id;
+  toastLaunchEventId = latest.id;
   const app = watchedApps.find(item => item.bundle_id === toastAppId);
   const toast = byId("app-launch-toast");
   toast.dataset.level = "normal";
@@ -214,15 +221,30 @@ function readLiveHistory(accountId) {
   }
 }
 
-function openLiveReview(change) {
-  if (!analyzeLiveChange(change, change.comparison)) return;
-  readLiveEvents.add(change.id);
+function markLiveRead(...ids) {
+  let changed = false;
+  for (const id of ids) {
+    if (typeof id === "string" && id && !readLiveEvents.has(id)) {
+      readLiveEvents.add(id);
+      changed = true;
+    }
+  }
+  if (!changed) return;
   try {
-    localStorage.setItem(`mitre-rag.read-alerts.${liveAccountId}`, JSON.stringify([...readLiveEvents].slice(-400)));
+    if (liveAccountId) {
+      localStorage.setItem(`mitre-rag.read-alerts.${liveAccountId}`, JSON.stringify([...readLiveEvents].slice(-400)));
+    }
   } catch {
     // The read state remains active for this tab.
   }
   renderLiveWorkspace();
+  renderNetworkView();
+  showLatestLiveChange(latestUnreadLiveChange());
+}
+
+function openLiveReview(change) {
+  if (!analyzeLiveChange(change, change.comparison)) return;
+  markLiveRead(change.id);
 }
 
 function appIcon(name, png, bundleId) {
@@ -374,10 +396,10 @@ function renderNetworkChart(history, telemetry) {
 
 function renderNetworkView() {
   const spikes = recentLiveEvents.filter(event => event.kind === "network_spike");
-  const reviewCount = spikes.filter(event => liveAlertLevel(event) === "review").length;
+  const reviewCount = spikes.filter(event => liveAlertLevel(event) === "review" && !readLiveEvents.has(event.id)).length;
   const badge = byId("network-alert-badge");
   badge.hidden = !reviewCount;
-  badge.title = reviewCount ? `${reviewCount} incelenmeli ağ uyarısı` : "";
+  badge.title = reviewCount ? `${reviewCount} okunmamış incelenmeli ağ uyarısı` : "";
   updateLiveLabel(badge, reviewCount > 99 ? "99+" : reviewCount ? String(reviewCount) : "");
 
   const t = liveTelemetry;
@@ -428,7 +450,7 @@ function renderNetworkView() {
   }
   renderNetworkChart(liveTelemetryHistory, t);
 
-  const spikesSignature = JSON.stringify(spikes.map(event => [event.id, event.classification?.rule_id]));
+  const spikesSignature = JSON.stringify(spikes.map(event => [event.id, event.classification?.rule_id, readLiveEvents.has(event.id)]));
   if (spikesSignature !== networkSpikesSignature) {
     networkSpikesSignature = spikesSignature;
     const list = byId("network-spikes");
@@ -437,14 +459,17 @@ function renderNetworkView() {
       const entry = element("li", undefined, "live-event");
       const level = liveAlertLevel(change);
       const badgeLabel = liveAlertBadgeText(change);
+      const isRead = readLiveEvents.has(change.id);
       entry.dataset.level = level;
+      entry.dataset.read = String(isRead);
       const details = element("div", undefined, "live-event-details");
       const name = element("strong", networkSpikeTitle(change));
       name.append(alertBadge(badgeLabel, level));
       const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
       const category = change.classification
         ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi";
-      details.append(name, element("p", `${category} · ${time}`, "muted"), element("p", networkSpikeDetail(change)));
+      const meta = [category, time, isRead && "İncelendi"].filter(Boolean).join(" · ");
+      details.append(name, element("p", meta, "muted"), element("p", networkSpikeDetail(change)));
       const summary = element("div", undefined, "live-event-summary");
       const visual = element("span", undefined, "event-app-icon");
       visual.setAttribute("aria-hidden", "true");
@@ -467,27 +492,33 @@ function renderLiveWorkspace() {
   for (const event of recentLiveEvents) {
     const key = liveFileKey(event);
     const level = liveAlertLevel(event);
-    total[level]++;
+    const unread = !readLiveEvents.has(event.id);
+    if (unread) total[level]++;
     if (event.kind === "network_spike") {
       continue;
     }
     if (key === null) {
       const app = apps.get(event.bundle_id) ?? {...event, active: false, count: 0};
-      app.count++;
+      if (unread) {
+        app.count++;
+        appTotal.normal++;
+      }
       apps.set(event.bundle_id, app);
-      appTotal.normal++;
       continue;
     }
-    fileTotal[level]++;
     if (!files.has(key)) files.set(key, {id: key, filename: event.filename, active: false});
-    const counts = countsByFile.get(key) ?? {review: 0, normal: 0};
-    counts[level]++;
-    countsByFile.set(key, counts);
+    if (unread) {
+      fileTotal[level]++;
+      const counts = countsByFile.get(key) ?? {review: 0, normal: 0};
+      counts[level]++;
+      countsByFile.set(key, counts);
+    }
   }
   const headerCounts = byId("live-alert-counts");
   headerCounts.replaceChildren();
   appendAlertCounts(headerCounts, total);
-  const alertLabel = ["Tüm uyarılar", alertCountsLabel(total)].filter(Boolean).join(" · ");
+  const unreadSummary = alertCountsLabel(total);
+  const alertLabel = ["Tüm uyarılar", unreadSummary || "Okunmamış uyarı yok"].join(" · ");
   const alertButton = byId("live-alert-button");
   alertButton.setAttribute("aria-label", alertLabel);
   alertButton.title = alertLabel;
@@ -541,23 +572,28 @@ function renderLiveWorkspace() {
     empty = "Henüz uygulama açılışı kaydı yok.";
   }
   byId("live-event-heading").textContent = heading;
+  const markAllBtn = byId("live-mark-all-read");
+  if (markAllBtn) markAllBtn.hidden = !matching.some(change => !readLiveEvents.has(change.id));
   byId("live-empty").textContent = empty;
   byId("live-empty").hidden = Boolean(matching.length);
   liveEvents.replaceChildren(...matching.map(change => {
     const entry = element("li", undefined, "live-event");
     const level = liveAlertLevel(change);
+    const isRead = readLiveEvents.has(change.id);
     entry.dataset.level = level;
+    entry.dataset.read = String(isRead);
     const details = element("div", undefined, "live-event-details");
     const launch = change.kind === "app_launch";
     const spike = change.kind === "network_spike";
     const name = element("strong", spike ? networkSpikeTitle(change) : launch ? `${change.app_name} açıldı` : change.filename);
     const badge = alertBadge(liveAlertBadgeText(change), level);
-    if (!readLiveEvents.has(change.id)) badge.setAttribute("aria-label", `${badge.textContent}, okunmamış`);
+    if (!isRead) badge.setAttribute("aria-label", `${badge.textContent}, okunmamış`);
     name.append(badge);
     const description = spike ? (change.classification ? `${change.classification.rule_id} · ${change.classification.category}` : "Ağ trafiği anomalisi")
       : launch ? "Uygulama açılışı" : "Dosya içeriği değişti";
     const time = liveTime.format(new Date(change.observed_at ?? change.received_at));
-    details.append(name, element("p", `${description} · ${time}`, "muted"));
+    const meta = [description, time, isRead && "İncelendi"].filter(Boolean).join(" · ");
+    details.append(name, element("p", meta, "muted"));
     const label = spike ? networkSpikeDetail(change) : liveChangeSummary(change.comparison);
     if (label) details.append(element("p", label));
     const summary = element("div", undefined, "live-event-summary");
@@ -619,7 +655,7 @@ async function pollLiveEvidence() {
       liveSignature = signature;
       recentLiveEvents = feed.events;
       renderLiveWorkspace();
-      showLatestLiveChange(recentLiveEvents[0] ?? null);
+      showLatestLiveChange(latestUnreadLiveChange());
     }
     renderNetworkView();
   } catch (error) {
@@ -648,9 +684,19 @@ byId("add-live-files").addEventListener("click", () => {
 byId("live-alert-button").addEventListener("click", () => {
   hideAppLaunchToast();
   openView("alerts");
+  markLiveRead(...recentLiveEvents.map(event => event.id));
   const heading = byId("live-event-heading");
   heading.focus({preventScroll: true});
   heading.scrollIntoView({block: "nearest"});
+});
+document.querySelector('[data-view="network"]')?.addEventListener("click", () => {
+  markLiveRead(...recentLiveEvents.filter(event => event.kind === "network_spike").map(event => event.id));
+});
+document.querySelector('[data-view="files"]')?.addEventListener("click", () => {
+  markLiveRead(...recentLiveEvents.filter(event => event.kind !== "app_launch" && event.kind !== "network_spike").map(event => event.id));
+});
+document.querySelector('[data-view="apps"]')?.addEventListener("click", () => {
+  markLiveRead(...recentLiveEvents.filter(event => event.kind === "app_launch").map(event => event.id));
 });
 byId("app-launch-open").addEventListener("click", () => {
   if (toastEvent) {
@@ -659,10 +705,22 @@ byId("app-launch-open").addEventListener("click", () => {
     openLiveReview(event);
     return;
   }
+  const launchId = toastLaunchEventId;
   activeLiveApp = toastAppId;
   hideAppLaunchToast();
+  if (launchId) markLiveRead(launchId);
   openView("apps");
   byId("live-event-heading").scrollIntoView({block: "nearest"});
+});
+byId("live-mark-all-read")?.addEventListener("click", () => {
+  const scope = byId("view-alerts").dataset.scope ?? "alerts";
+  let targets = recentLiveEvents;
+  if (scope === "files") {
+    targets = targets.filter(event => event.kind !== "app_launch" && event.kind !== "network_spike" && (!activeLiveFile || liveFileKey(event) === activeLiveFile));
+  } else if (scope === "apps") {
+    targets = targets.filter(event => event.kind === "app_launch" && (!activeLiveApp || event.bundle_id === activeLiveApp));
+  }
+  markLiveRead(...targets.map(event => event.id));
 });
 byId("app-launch-dismiss").addEventListener("click", () => {
   hideAppLaunchToast();

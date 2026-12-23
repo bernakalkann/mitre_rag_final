@@ -10,6 +10,52 @@ let logAction = null;
 let logMapTrigger = null;
 let logSignature = "";
 let logDemoStages = [];
+let readLogAlerts = new Set();
+let markLogsReadOnLoad = false;
+
+function readLogAlertHistory(accountId) {
+  try {
+    const items = JSON.parse(localStorage.getItem(`mitre-rag.read-log-alerts.${accountId}`) ?? "[]");
+    return new Set(Array.isArray(items) ? items.filter(id => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function unreadLogAlertCount(feed) {
+  if (!feed) return 0;
+  const alerts = Array.isArray(feed.alerts) ? feed.alerts : [];
+  const visibleUnread = alerts.filter(alert => !readLogAlerts.has(alert.id)).length;
+  const overflow = Math.max(0, (feed.alert_total ?? alerts.length) - alerts.length);
+  return visibleUnread + overflow;
+}
+
+function markLogAlertRead(...ids) {
+  let changed = false;
+  for (const id of ids) {
+    if (typeof id === "string" && id && !readLogAlerts.has(id)) {
+      readLogAlerts.add(id);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    if (logAccount) {
+      localStorage.setItem(`mitre-rag.read-log-alerts.${logAccount}`, JSON.stringify([...readLogAlerts].slice(-400)));
+    }
+  } catch {
+    // The read state remains active for this tab.
+  }
+  if (logHistory) {
+    showLogCollection(logHistory.collection, unreadLogAlertCount(logHistory));
+    renderLogHistory();
+  }
+}
+
+function markAllLogAlertsRead(feed = logHistory) {
+  if (!feed?.alerts?.length) return;
+  markLogAlertRead(...feed.alerts.map(alert => alert.id));
+}
 
 function closeLogMap(restoreFocus = true) {
   byId("log-map").hidden = true;
@@ -25,6 +71,8 @@ function clearAuditLogs() {
   logPoll = logAction = logHistory = logQuery = logAccount = null;
   logSignature = "";
   logDemoStages = [];
+  readLogAlerts = new Set();
+  markLogsReadOnLoad = false;
   byId("log-demo-start").disabled = false;
   byId("log-demo-next").disabled = true;
   byId("log-demo-status").replaceChildren();
@@ -55,6 +103,7 @@ function logRecord(record, tag = "li") {
 
 function showLogMap(alert, trigger) {
   logMapTrigger = trigger;
+  if (!alert.demo) markLogAlertRead(alert.id);
   const pane = byId("log-map");
   const details = byId("log-map-evidence");
   const heading = byId("log-map-title");
@@ -98,12 +147,18 @@ function renderLogRecords() {
 
 function logAlertRow(alert) {
   const row = element("li", undefined, "log-alert");
+  const isRead = !alert.demo && readLogAlerts.has(alert.id);
+  row.dataset.read = String(isRead);
   const trigger = button("Kanıt haritasını aç", () => showLogMap(alert, trigger), "secondary");
   trigger.dataset.logAlert = alert.id;
-  const chat = button("Sohbette incele", () => openLogAlertReview(alert), "secondary");
+  const chat = button("Sohbette incele", () => {
+    if (!alert.demo) markLogAlertRead(alert.id);
+    openLogAlertReview(alert);
+  }, "secondary");
   chat.dataset.logAlert = alert.id + ":chat";
+  const meta = [alert.rule_id, auditTime(alert.timestamp), isRead && "İncelendi"].filter(Boolean).join(" · ");
   row.append(element("strong", `${alert.demo ? "Demo · " : ""}${alert.title}`), element("span",
-    `${alert.rule_id} · ${auditTime(alert.timestamp)}`, "log-meta muted"), element("p", alert.reason),
+    meta, "log-meta muted"), element("p", alert.reason),
     trigger, chat);
   if (logMapTrigger?.dataset.logAlert === alert.id) logMapTrigger = trigger;
   return row;
@@ -131,7 +186,7 @@ function showLogCollection(collection, alertCount) {
   byId("audit-log-load").disabled = !collection.active || Boolean(logAction);
   const badge = byId("log-alert-badge");
   badge.hidden = !alertCount;
-  badge.title = alertCount ? `${alertCount} şüpheli olay` : "";
+  badge.title = alertCount ? `${alertCount} okunmamış şüpheli olay` : "";
   updateLiveLabel(badge, alertCount > 99 ? "99+" : alertCount ? String(alertCount) : "");
 }
 
@@ -141,6 +196,7 @@ async function refreshLogHistory() {
   if (logAccount !== owner) {
     clearAuditLogs();
     logAccount = owner;
+    readLogAlerts = readLogAlertHistory(owner);
   }
   if (logPoll) return;
   const request = new AbortController();
@@ -150,7 +206,11 @@ async function refreshLogHistory() {
     const feed = await accountRequest("/api/live-evidence/audit/logs", {cache: "no-store", signal: request.signal});
     if (currentAccount?.id !== owner || logPoll !== request) return;
     logHistory = feed;
-    showLogCollection(feed.collection, feed.alert_total);
+    if (markLogsReadOnLoad) {
+      markLogsReadOnLoad = false;
+      markAllLogAlertsRead(feed);
+    }
+    showLogCollection(feed.collection, unreadLogAlertCount(feed));
     const signature = JSON.stringify([feed.record_total, feed.alert_total, feed.records.map(row => row.id), feed.alerts.map(row => row.id)]);
     if (signature !== logSignature && !logQuery) renderLogHistory();
     logSignature = signature;
@@ -265,6 +325,10 @@ byId("log-query-reset").addEventListener("click", () => {
 byId("log-map-close").addEventListener("click", () => closeLogMap());
 byId("audit-log-source").addEventListener("change", renderLogRecords);
 byId("audit-log-search").addEventListener("input", renderLogRecords);
-document.querySelector('[data-view="logs"]').addEventListener("click", refreshLogHistory);
+document.querySelector('[data-view="logs"]').addEventListener("click", () => {
+  if (logHistory) markAllLogAlertsRead(logHistory);
+  else markLogsReadOnLoad = true;
+  refreshLogHistory();
+});
 window.addEventListener("focus", refreshLogHistory);
 setInterval(refreshLogHistory, 5000);

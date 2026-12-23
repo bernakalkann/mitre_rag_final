@@ -7,14 +7,14 @@
   <title>MITRE-RAG · Analist asistanı</title>
   <link rel="stylesheet" href="/static/app.css?v=tuval-1">
   <link rel="stylesheet" href="/static/evidence-map.css?v=tuval-1">
-  <link rel="stylesheet" href="/static/workspace.css?v=net-panel-4">
+  <link rel="stylesheet" href="/static/workspace.css?v=net-panel-5">
   <link rel="icon" type="image/png" href="/static/mitre-rag-radar.png">
   <script src="/static/evidence-board.js?v=2" defer></script>
   <script src="/static/app.js?v=net-panel-5" defer></script>
   <script src="/static/account.js?v=mac-gunlugu-1" defer></script>
-  <script src="/static/live-evidence.js?v=net-panel-6" defer></script>
+  <script src="/static/live-evidence.js?v=net-panel-8" defer></script>
   <script src="/static/security-audit.js?v=p1-gunlukler-1" defer></script>
-  <script src="/static/security-events.js?v=3" defer></script>
+  <script src="/static/security-events.js?v=5" defer></script>
 </head>
 <body>
   <a id="skip-results" class="skip" href="#sonuclar" hidden>Sonuçlara atla</a>
@@ -333,7 +333,10 @@
           <div id="watched-apps" class="watched-files" role="group" aria-label="Uygulamaya göre açılış kayıtlarını göster"></div>
           <p id="watched-app-no-match" class="muted desk-empty" role="status" hidden>Aramayla eşleşen uygulama yok.</p>
         </section>
-        <h2 id="live-event-heading" class="live-event-heading" tabindex="-1">Tüm uyarılar</h2>
+        <div class="live-event-header">
+          <h2 id="live-event-heading" class="live-event-heading" tabindex="-1">Tüm uyarılar</h2>
+          <button id="live-mark-all-read" type="button" class="text-button" hidden>Tümünü okundu say</button>
+        </div>
         <p id="live-empty" class="muted">Henüz uyarı yok.</p>
         <ul id="live-events" class="live-events"></ul>
       </section>

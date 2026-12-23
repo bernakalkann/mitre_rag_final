@@ -259,7 +259,9 @@
 .live-alert-button:hover { background: var(--active); }
 .live-alert-button > span:first-child { font-size: 15px; }
 .live-event strong .unread-alerts { margin-inline-start: 6px; }
-.live-event-heading { margin-top: 16px; margin-bottom: 6px; }
+.live-event[data-read="true"], .audit-log .log-alert[data-read="true"] { opacity: .78; }
+.live-event-header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 16px; margin-bottom: 6px; }
+.live-event-heading { margin: 0; }
 .board-view {
   position: relative;
   min-height: 0;

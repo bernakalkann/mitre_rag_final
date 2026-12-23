@@ -12,9 +12,11 @@ seçicisi açılır. Safari uygulamayı açmak için onay isterse kabul et. Dosy
 Mac uygulamasındaki **Finder’dan dosya ekle** düğmesinden de
 seçilebilir. Aynı anda en fazla 20 dosya izlenebilir. İkon görünümünde dosyaya
 tıklayarak o dosyanın uyarıları açılır. Dosya ikonunda ve paneldeki bildirim
-zilinde kırmızı sayaç **İncele** uyarılarını, mavi sayaç **Normal** uyarıları
-gösterir. Sayılar listedeki uyarıları kapsar. İncelemeye açılan uyarılar da
-sayıma dahil kalır.
+zilinde kırmızı sayaç **İncele**, mor sayaç **Uygulama**, mavi sayaç **Normal** uyarıları
+gösterir. Sayaçlar yalnızca henüz görülmemiş (okunmamış) uyarıları sayar; bildirim ziline,
+ilgili sekmeye (**Günlükler**, **Sistem & Ağ**, **Dosyalar**, **Uygulamalar**) veya
+**İncelemeyi aç** düğmesine tıklandığında mevcut uyarılar sayaçtan düşer ancak geçmiş listesinde
+renk rozeti ve *İncelendi* etiketiyle görüntülenmeye devam eder.
 
 Mac bağlıyken yeni seçilen dosyalar ve değişiklik uyarıları açık panelde otomatik
 görünür. Finder’dan tarayıcıya dönüldüğünde panel durumu hemen kontrol eder.
