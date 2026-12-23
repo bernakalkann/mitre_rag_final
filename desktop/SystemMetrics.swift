@@ -264,7 +264,7 @@ private struct NetworkSpikeDetector {
             && txBps >= uploadBase * Self.baselineMultiplier
         if uploadHigh {
             uploadStreak += 1
-            if uploadStreak == 1 {
+            if uploadStreak == 1 || isCooldownAlmostReady(last: lastUploadAlert, now: now) {
                 shouldWarmSnapshot = true
             }
             if uploadStreak >= Self.sustainedSeconds, canAlert(last: lastUploadAlert, now: now) {
@@ -294,7 +294,7 @@ private struct NetworkSpikeDetector {
             && rxBps >= downloadBase * Self.baselineMultiplier
         if downloadHigh {
             downloadStreak += 1
-            if downloadStreak == 1 {
+            if downloadStreak == 1 || isCooldownAlmostReady(last: lastDownloadAlert, now: now) {
                 shouldWarmSnapshot = true
             }
             if downloadStreak >= Self.sustainedSeconds, canAlert(last: lastDownloadAlert, now: now) {
@@ -339,6 +339,12 @@ private struct NetworkSpikeDetector {
     private func canAlert(last: Date?, now: Date) -> Bool {
         guard let last else { return true }
         return now.timeIntervalSince(last) >= Self.cooldownSeconds
+    }
+
+    private func isCooldownAlmostReady(last: Date?, now: Date) -> Bool {
+        guard let last else { return false }
+        let elapsed = now.timeIntervalSince(last)
+        return elapsed >= Self.cooldownSeconds - 2.0 && elapsed < Self.cooldownSeconds
     }
 
     private func average(_ values: [Double]) -> Double {
@@ -743,7 +749,7 @@ final class SystemMetricsMonitor: ObservableObject {
 
     private nonisolated static func readExternalNettopSnapshot() -> [Int32: (name: String, rx: Int64, tx: Int64)] {
         guard let output = runReadOnlyCommand(
-            "/usr/bin/nettop", ["-P", "-L", "1", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 3
+            "/usr/bin/nettop", ["-n", "-P", "-L", "1", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 3
         ) else {
             return [:]
         }
@@ -772,7 +778,7 @@ final class SystemMetricsMonitor: ObservableObject {
             }
         }
         if rows.isEmpty, let output = runReadOnlyCommand(
-            "/usr/bin/nettop", ["-P", "-L", "2", "-s", "1", "-d", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 5
+            "/usr/bin/nettop", ["-n", "-P", "-L", "2", "-s", "1", "-d", "-x", "-t", "external", "-J", "bytes_in,bytes_out"], timeoutSeconds: 5
         ) {
             let sections = output.components(separatedBy: ",bytes_in,bytes_out,")
             if sections.count >= 3 {
