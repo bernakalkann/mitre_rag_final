@@ -1203,6 +1203,7 @@ function renderEvidenceMap(data, method) {
   const links = [["incident", "analysis"]];
   if (isNetworkSpike) {
     const procs = (liveEvent.top_processes ?? []).slice(0, 3);
+    const netStepY = 168;
     procs.forEach((proc, index) => {
       const id = `net-proc-${index}`;
       const rate = typeof formatNetworkRate === "function"
@@ -1211,7 +1212,7 @@ function renderEvidenceMap(data, method) {
       cards.push({
         id, type: "attack", label: "Süreç kanıtı", code: `PID ${proc.pid}`,
         text: proc.process, meta: [rate, dest].filter(Boolean).join(" · "),
-        x: 476 + (index % 2) * 22, y: index * 107,
+        x: 476 + (index % 2) * 22, y: index * netStepY,
         action: () => openView("case"),
       });
       links.push(["analysis", id]);
@@ -1219,7 +1220,7 @@ function renderEvidenceMap(data, method) {
     const sources = data.export.live_review?.sources ?? [];
     sources.forEach((source, index) => {
       const id = `net-nist-${index}`;
-      const nistY = (procs.length ? procs.length * 107 + 24 : 0) + index * 107;
+      const nistY = (procs.length ? procs.length * netStepY + 12 : 0) + index * 132;
       cards.push({
         id, type: "nist", label: "NIST başlığı", code: source.nist_id ?? source.source_id,
         text: source.name ?? "Ağ izleme", meta: "NIST CSF 2.0",

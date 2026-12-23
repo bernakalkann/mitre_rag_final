@@ -2,7 +2,7 @@
 
 ## P1 doğrulama sonuçları
 
-**Ortam** macOS Apple Silicon, Python 3.12.13 (`$HOME/Desktop/projects/mitre-rag/.venv/bin/python`), 15 Aralık 2026.
+**Ortam** macOS Apple Silicon, Python 3.12.13 (`$HOME/Desktop/projects/mitre-rag/.venv/bin/python`), 23 Aralık 2026.
 **Apple kaynak kataloğu** P0/P1, SHA-256 `5ef5905b94bb695c4b63f9fd5ff039cd7d8fc584f9bbcb6d6e3cb9f72a4da3c1`.
 
 - `python -m unittest discover -s tests -v` ile tam otomatik test paketi çalıştırıldı: **68/68 test geçti** (P0'daki 55 testten 68 teste yükseldi).
@@ -12,7 +12,11 @@
   - `tests/test_security_audit.py`: Günlük okumanın eşleştirilmiş ve denetimi açık cihaz gerektirmesi, boş kayıt ile okuma hatası ayrımı.
   - `tests/test_service.py`: Canlı dosya, uygulama, ağ trafiği artışı (`DE.CM-01`, 3 kademeli sınıflandırma, ikincil baskın/tetikleyici süreç tutarlılığı) ve günlük incelemelerinde kaynak doğrulamalı Ollama çağrısı ve hata yönetimi.
 - Ön yüz JavaScript dosyaları (`web/static/*.js`) `node --check` sözdizimi kontrolünden geçti. Mac ajanı (`desktop/LiveEvidence.swift`, `desktop/SecurityAudit.swift`, `desktop/SystemMetrics.swift`, v1.19) `sh scripts/build_mac_companion.sh` ile hatasız derlenip yerel imzalandı.
-- **Canlı ağ anomalisi doğrulaması (7 Aralık 2026, gerçek macOS + v1.18):** Safari üzerinden yapılan hız testi (`com.apple.WebKit.Networking`, ~5 MB/s) **`Normal · NET-WEB-01`** olarak sınıflandırıldı (kırmızı uyarı üretmedi); aynı cihazda Terminal üzerinden çalıştırılan `curl` indirmesi (`PID`, `5,2 MB/s`, `162.159.140.220:443`) **`İncele · NET-PROC-01`** kırmızı bildirimiyle yakalanıp canlı grafikte işaretlendi. (v1.19 düzeltmeleri derleme ve 68/68 otomatik testle doğrulandı; canlı paket testi sunum öncesi tekrarlanacak.)
+- **Canlı ağ anomalisi doğrulaması (23 Aralık 2026, gerçek macOS + v1.19):**
+  - `nettop` komutuna `-n` (ters DNS kapatma) eklendikten ve uzun akışlarda anlık görüntü tazelemesi düzeltildikten sonra 3 kademenin tamamı canlı olarak doğrulandı:
+    - **Normal (`NET-WEB-01`):** Safari (`com.apple.WebKit.Networking`, PID 17155) indirme (`4,4 MB/s`) ve yükleme (`1,7 MB/s`) trafiği mavi **Normal** olarak kaydedildi, yanlış kırmızı uyarı üretmedi.
+    - **Uygulama (`NET-APP-01`):** Masaüstü/yapay zekâ süreci (`language_server`, PID 18568, `566 KB/s → 172.217.118.4:443`) **Uygulama** kademesinde sınıflandırıldı.
+    - **İncele (`NET-PROC-01`):** Terminal `curl` indirmesi (`PID 20273`, `1,9 MB/s → 78.46.170.2:443`) ve yüklemesi (`PID 20311`, `2,2 MB/s → 162.159.140.220:443`, tabanın `79,6×` katı) kırmızı **İncele** bildirimiyle yakalandı; süreç/hedef tablosu, `DE.CM-01` kanıt haritası, menü çubuğu telemetrisi ve yerel Ollama (`qwen3:8b`) inceleme yanıtı doğrulandı.
 - **Kapsam notu:** Otomatik testler deterministik regresyon doğrulaması için örnek/sentetik günlük kayıtları ve taklit edilmiş (stub) model yanıtları kullanır; bu testler gerçek model doğruluk ölçümü kanıtı değildir. Gerçek macOS güvenlik duvarı kayıtlarıyla `LOG-FW-01` uyarısı, dayanak kayıtlarının gösterimi ve yerel Ollama (`qwen3:8b`) incelemesi P1 canlı doğrulama oturumunda tamamlanmıştır (`README.md`, `docs/development_plan.md`).
 
 ## P0 doğrulama sonuçları
